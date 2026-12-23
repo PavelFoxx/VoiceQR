@@ -23,13 +23,14 @@ static jbyteArray result(JNIEnv *env, const void *bytes, int n) {
 }
 static Bytes from(JNIEnv *env, jbyteArray a) {
   int n = a ? env->GetArrayLength(a) : 0;
-  if (n <= 0 || n > VQ_LIMIT + 28 * VQ_MAX_PARTS)
+  if (n <= 0 || n > VQ_OPUS_LIMIT + 28 * VQ_MAX_PARTS)
     return {};
   Bytes data(n);
   env->GetByteArrayRegion(a, 0, n, (jbyte *)data.data());
   return data;
 }
-API(scan)(JNIEnv *env, jobject, jobject image) {
+static jbyteArray scanImage(JNIEnv *env, jobject image, bool camera,
+                            bool live) {
   AndroidBitmapInfo info{};
   void *pixels = nullptr;
   if (!image || AndroidBitmap_getInfo(env, image, &info) ||
@@ -37,10 +38,31 @@ API(scan)(JNIEnv *env, jobject, jobject image) {
       AndroidBitmap_lockPixels(env, image, &pixels))
     return error(env, VQ_FORMAT);
   Bytes bytes(VQ_LIMIT);
-  int n = vq_scan_document((const uint8_t *)pixels, info.width, info.height,
-                           info.stride, bytes.data(), bytes.size());
+  const auto *rgba = static_cast<const uint8_t *>(pixels);
+  int n = 0;
+  if (!camera && info.width == info.height)
+    n = vq_hex_scan(rgba, info.width, info.stride, bytes.data(), bytes.size());
+  if (n == 0 || n == VQ_CORRUPT) {
+    int captured = vq_hex_camera(rgba, info.width, info.height, info.stride,
+                                 bytes.data(), bytes.size(), live);
+    if (n == 0 || captured > 0)
+      n = captured;
+  }
+  // A full-resolution still is exclusively for HexMatrix. Keep JAB's
+  // existing image limit and detector for preview frames and imported PNGs.
+  if (n == 0)
+    n = camera && !live
+            ? VQ_MISSING
+            : vq_scan_document(rgba, info.width, info.height, info.stride,
+                               bytes.data(), bytes.size());
   AndroidBitmap_unlockPixels(env, image);
   return result(env, bytes.data(), n);
+}
+API(scan)(JNIEnv *env, jobject, jobject image) {
+  return scanImage(env, image, false, false);
+}
+API(scanCamera)(JNIEnv *env, jobject, jobject image, jboolean live) {
+  return scanImage(env, image, true, live);
 }
 API(info)(JNIEnv *env, jobject, jbyteArray a, jlongArray details) {
   auto d = from(env, a);
@@ -65,6 +87,10 @@ API(info)(JNIEnv *env, jobject, jbyteArray a, jlongArray details) {
   } else
     return error(env, r);
   env->SetLongArrayRegion(details, 0, 6, meta);
+  if (env->GetArrayLength(details) >= 7) {
+    jlong rate = vq_sample_rate(d.data(), n);
+    env->SetLongArrayRegion(details, 6, 1, &rate);
+  }
   return result(env, info.title, strlen(info.title));
 }
 API(pcm)(JNIEnv *env, jobject, jbyteArray a) {
@@ -79,7 +105,7 @@ API(pcm)(JNIEnv *env, jobject, jbyteArray a) {
 }
 API(join)(JNIEnv *env, jobject, jbyteArray a) {
   auto d = from(env, a);
-  Bytes out(VQ_LIMIT);
+  Bytes out(VQ_OPUS_LIMIT);
   int n = vq_join(d.data(), d.size(), out.data(), out.size());
   return result(env, out.data(), n);
 }

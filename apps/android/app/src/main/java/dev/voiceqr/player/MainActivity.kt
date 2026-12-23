@@ -45,8 +45,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun time(samples: Int): String {
-    val tenths = samples / 800
+private fun time(samples: Int, sampleRate: Int): String {
+    val tenths = samples / (sampleRate / 10)
     return "%02d:%02d.%d".format(Locale.ROOT, tenths / 600, tenths / 10 % 60, tenths % 10)
 }
 
@@ -97,6 +97,7 @@ fun VoiceUI(vm: VoiceModel) {
                         Page.SCAN -> ScannerScreen(vm)
                         Page.PLAY -> PlayerScreen(vm)
                         Page.HISTORY -> HistoryScreen(vm)
+                        Page.FILE -> FileScreen(vm)
                     }
                 }
             }
@@ -249,6 +250,9 @@ private fun ScannerScreen(vm: VoiceModel) {
             Spacer(Modifier.width(9.dp))
             Text(vm.t("Открыть изображение", "Open image"), fontSize = 16.sp)
         }
+        Text(vm.t("Камера распознаёт JAB Code и HexMatrix. Для мелких символов используйте «HexMatrix HD», если кнопка доступна, или откройте исходный PNG.",
+            "The camera reads JAB Code and HexMatrix. For small symbols, use HexMatrix HD when available or open the original PNG."),
+            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(
             onClick = { vm.navigate(Page.HISTORY) },
             modifier = wide,
@@ -266,12 +270,37 @@ private fun ScannerScreen(vm: VoiceModel) {
 }
 
 @Composable
+private fun FileScreen(vm: VoiceModel) {
+    val file = vm.attachment ?: return
+    val save = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) vm.exportOriginal(uri, file.data)
+    }
+    Column(full.verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("HexMatrix", fontWeight = FontWeight.Bold, fontSize = 28.sp)
+        Text(file.name + "  ·  " + file.data.size + vm.t(" Б", " B"))
+        Button(onClick = { save.launch(file.name) }, modifier = wide, shape = RoundedCornerShape(16.dp)) {
+            Text(vm.t("Сохранить файл", "Save file"))
+        }
+        if (vm.status != 0) Text(vm.message())
+        if (file.extension == "txt") {
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(remember(file) { file.data.decodeToString() })
+            }
+        }
+    }
+}
+
+@Composable
 private fun PlayerScreen(vm: VoiceModel) {
     val note = vm.note ?: return
     val export =
         rememberLauncherForActivityResult(CreateDocument("audio/wav")) { uri ->
             if (uri != null) vm.export(uri)
         }
+    val original = rememberLauncherForActivityResult(CreateDocument("audio/ogg")) { uri ->
+        if (uri != null) vm.exportOriginal(uri, note.data)
+    }
     val primary = MaterialTheme.colorScheme.primary
     var drag by remember { mutableFloatStateOf(-1f) }
     val current = if (drag < 0) vm.position else drag.roundToInt()
@@ -287,7 +316,7 @@ private fun PlayerScreen(vm: VoiceModel) {
         )
         Text(
             (if (note.timestamp > 0) vm.date(note.timestamp) + "   ·   " else "") +
-                "Codec2   /   " +
+                note.codec + "   /   " +
                 note.rate +
                 " " +
                 vm.t("бит/с", "bit/s"),
@@ -318,15 +347,15 @@ private fun PlayerScreen(vm: VoiceModel) {
                     },
                 )
                 Row(full, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(time(current))
-                    Text(time(note.samples))
+                    Text(time(current, note.sampleRate))
+                    Text(time(note.samples, note.sampleRate))
                 }
                 Row(
                     full.padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
-                    TextButton(onClick = { vm.seek(current - 40000) }) {
+                    TextButton(onClick = { vm.seek(current - 5 * note.sampleRate) }) {
                         Text("−5 s", fontSize = 17.sp)
                     }
                     FilledIconButton(
@@ -341,7 +370,7 @@ private fun PlayerScreen(vm: VoiceModel) {
                                 Modifier.size(46.dp),
                             )
                     }
-                    TextButton(onClick = { vm.seek(current + 40000) }) {
+                    TextButton(onClick = { vm.seek(current + 5 * note.sampleRate) }) {
                         Text("+5 s", fontSize = 17.sp)
                     }
                 }
@@ -386,6 +415,12 @@ private fun PlayerScreen(vm: VoiceModel) {
         ) {
             Text(vm.t("Экспорт WAV", "Export WAV"))
         }
+        if (note.opus) {
+            OutlinedButton(onClick = { original.launch("VoiceQR.opus") }, modifier = wide,
+                shape = RoundedCornerShape(16.dp)) {
+                Text(vm.t("Сохранить оригинал Opus", "Save original Opus"))
+            }
+        }
         if (vm.status != 0) Text(vm.message())
     }
 }
@@ -415,7 +450,8 @@ private fun HistoryScreen(vm: VoiceModel) {
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                vm.date(item.stamp) + "  ·  " + time(item.samples),
+                                vm.date(item.stamp) + "  ·  " + time(item.samples, item.sampleRate) +
+                                    "  ·  " + item.codec,
                                 fontSize = 13.sp,
                             )
                         }

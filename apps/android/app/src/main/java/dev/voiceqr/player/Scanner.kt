@@ -12,9 +12,11 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+enum class ScanSource { FILE, LIVE, PHOTO }
+
 /** A malformed third-party picture should never take the player down with the C detector. */
 class ScanService : Service() {
-    private val worker = HandlerThread("jab").apply { start() }
+    private val worker = HandlerThread("voiceqr-scanner").apply { start() }
     private val incoming =
         Messenger(
             Handler(worker.looper) { request ->
@@ -24,7 +26,11 @@ class ScanService : Service() {
                     val bitmap = requireNotNull(request.data.getParcelable<Bitmap>("bitmap"))
                     val bytes =
                         try {
-                            Core.scan(bitmap)
+                            when (ScanSource.entries[request.arg1]) {
+                                ScanSource.FILE -> Core.scan(bitmap)
+                                ScanSource.LIVE -> Core.scanCamera(bitmap, true)
+                                ScanSource.PHOTO -> Core.scanCamera(bitmap, false)
+                            }
                         } finally {
                             bitmap.recycle()
                         }
@@ -75,7 +81,7 @@ class ScanClient(private val context: Context) : ServiceConnection {
         ready = CompletableDeferred()
     }
 
-    suspend fun scan(bitmap: Bitmap): ByteArray =
+    suspend fun scan(bitmap: Bitmap, source: ScanSource = ScanSource.FILE): ByteArray =
         withContext(Dispatchers.Main.immediate) {
             lock.withLock {
                 withTimeout(20000) {
@@ -93,6 +99,7 @@ class ScanClient(private val context: Context) : ServiceConnection {
                     try {
                         val request =
                             Message.obtain(null, ++serial).apply {
+                                arg1 = source.ordinal
                                 replyTo = response
                                 data = Bundle().apply { putParcelable("bitmap", bitmap) }
                             }
@@ -113,6 +120,26 @@ class ScanClient(private val context: Context) : ServiceConnection {
     }
 }
 
+// Decode only the square visible in the preview. Orientation is resolved by
+// the three finder patterns, so the high-resolution bitmap needs no rotation.
+@Suppress("DEPRECATION")
+fun cameraSquare(jpeg: ByteArray): Bitmap {
+    val decoder = requireNotNull(BitmapRegionDecoder.newInstance(jpeg, 0, jpeg.size, false))
+    try {
+        val side = min(decoder.width, decoder.height)
+        val x = (decoder.width - side) / 2
+        val y = (decoder.height - side) / 2
+        val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inSampleSize = 1
+            while (side / inSampleSize > 4096) inSampleSize *= 2
+        }
+        return requireNotNull(decoder.decodeRegion(Rect(x, y, x + side, y + side), options))
+    } finally {
+        decoder.recycle()
+    }
+}
+
 fun readPicture(resolver: ContentResolver, uri: Uri): Bitmap {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
@@ -120,7 +147,10 @@ fun readPicture(resolver: ContentResolver, uri: Uri): Bitmap {
     if (opts.outWidth > 32000 || opts.outHeight > 32000) throw IllegalArgumentException("-1")
     opts.inJustDecodeBounds = false
     opts.inPreferredConfig = Bitmap.Config.ARGB_8888
-    while (max(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 2600) {
+    // V40 HexMatrix needs all 2960 × 2960 pixels, including the 2 × 2 glyph details.
+    val originalGrid = opts.outWidth == opts.outHeight && opts.outWidth in 464..2960 &&
+        (opts.outWidth - 400) % 64 == 0
+    while (!originalGrid && max(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 2600) {
         opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
     }
     val raw =

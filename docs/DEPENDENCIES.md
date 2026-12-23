@@ -1,4 +1,4 @@
-# Компоненты VoiceQR 1.0
+# Компоненты VoiceQR 1.5
 
 ## Общая библиотека
 
@@ -6,6 +6,9 @@
 |---|---|---|
 |Codec2 2.0.0|[e39d3f90b64ab2273fc292034e23a773ad026355](https://github.com/drowe67/codec2/tree/e39d3f90b64ab2273fc292034e23a773ad026355)|Динамическая библиотека для пяти режимов. [LGPL 2.1](../native/codec2/COPYING), [уведомления вложенных компонентов](licenses/Codec2-ThirdParty.txt)|
 |JAB Code|[3b56eef72436c88fc8538dc4d63920e058537874](https://github.com/jabcode/jabcode/tree/3b56eef72436c88fc8538dc4d63920e058537874)|Статическая часть VoiceQR Core. [MIT Fraunhofer SIT в выбранной ревизии](../native/jabcode/LICENSE)|
+|[OpenCORE AMR 0.1.6](https://deb.debian.org/debian/pool/main/o/opencore-amr/)|opencore-amr_0.1.6.orig.tar.gz, SHA-256 в CMakeLists.txt|Статическая компоновка AMR-NB, режимы 4,75–7,4 кбит/с. [Apache 2.0](licenses/OpenCORE-AMR.txt)|
+|Ogg Opus|Xiph.Org, libopus 1.6.1, libogg 1.3.6 и opusfile 0.12|Статическая компоновка, чтение из памяти. [Opus](licenses/Opus.txt), [Ogg](licenses/Ogg.txt), [opusfile](licenses/Opusfile.txt). CMake сверяет SHA-256 исходных архивов.|
+|HexMatrix 1 и 2|Геометрия hexmatrix.js, коррекция Рида — Соломона в hex_ecc.cpp|[Уведомление Project Nayuki](licenses/HexMatrix-Nayuki.txt)|
 
 В каталоге native размещены используемые исходники, заголовки и таблицы. Сборка не обращается к изменяемым веткам Git. Скрипт prepare.sh запускает генератор таблиц Codec2 на компьютере сборки. В JAB Code принудительно выбирается штатный режим Byte, добавлен расчёт размера по бюджету кодировщика. Внесены проверки размеров и метаданных, обработка однотонных каналов и освобождение памяти, ограничено чтение присоединённых символов. Дополнительная обработка геометрии и листов находится в native/voiceqr-core. При замене библиотек перенесите изменения и заново проверьте совместимость.
 
@@ -13,7 +16,7 @@
 
 ## Windows x64
 
-- .NET SDK 10.0.302, runtime и WPF 10.0.10. Включены в [автономную сборку](https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/overview) для win-x64. Тексты Microsoft MIT и уведомления копируются из пакетов NuGet.
+- .NET SDK 10.0.400, runtime и WPF 10.0.11. Включены в [автономную сборку](https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/overview) для win-x64. Тексты Microsoft MIT и уведомления копируются из пакетов NuGet.
 - [NAudio.WinMM 2.2.1](https://www.nuget.org/packages/NAudio.WinMM/2.2.1), [NAudio.Wasapi 2.2.1](https://www.nuget.org/packages/NAudio.Wasapi/2.2.1) и NAudio.Core 2.2.1, MIT, Mark Heath. Запись и вывод через WinMM, импорт через WAV и локальный Media Foundation.
 - [PDFsharp-WPF 6.2.4](https://www.nuget.org/packages/PDFsharp-WPF/6.2.4), MIT, empira. Печать PDF с отключённой интерполяцией. Транзитивные пакеты Microsoft.Extensions.Logging.Abstractions 8.0.3 и DependencyInjection.Abstractions 8.0.2. Версии и хеши зафиксированы в [packages.lock.json](../apps/windows/packages.lock.json).
 - [LLVM-MinGW 20261215](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215), Clang 23.1.8, UCRT, x86_64. C++ runtime статически скомпонован с DLL. Текст лицензии LLVM с исключениями включён в папку Licenses. Инструменты сборки в архив приложений не входят.

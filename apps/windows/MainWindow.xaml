@@ -74,9 +74,26 @@
             <Border Style="{StaticResource Card}" Margin="0,15,0,0" IsEnabled="{Binding Editing}">
               <StackPanel>
                 <TextBlock Text="{Binding [Settings]}" Style="{StaticResource H2}"/>
-                <Grid Margin="0,14,0,8">
+                <Grid Margin="0,10,0,8">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                   <StackPanel>
+                    <TextBlock Text="{Binding [Format]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
+                    <ComboBox SelectedIndex="{Binding FormatIndex}">
+                      <ComboBoxItem Content="JAB Code"/><ComboBoxItem Content="HexMatrix"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Text="{Binding [Codec]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
+                    <ComboBox SelectedIndex="{Binding CodecIndex}">
+                      <ComboBoxItem Content="Codec2"/>
+                      <ComboBoxItem Content="AMR-NB" ToolTip="{Binding [AmrHint]}"/>
+                      <ComboBoxItem Content="Opus"/>
+                    </ComboBox>
+                  </StackPanel>
+                </Grid>
+                <Grid Margin="0,0,0,8">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <StackPanel Visibility="{Binding Jab,Converter={StaticResource Visible}}">
                     <TextBlock Text="{Binding [Profile]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
                     <ComboBox SelectedIndex="{Binding Profile}" HorizontalAlignment="Stretch">
                       <ComboBoxItem Content="{Binding [Compatibility]}"/>
@@ -85,13 +102,40 @@
                       <ComboBoxItem Content="{Binding [Custom]}"/>
                     </ComboBox>
                   </StackPanel>
+                  <StackPanel Visibility="{Binding Hex,Converter={StaticResource Visible}}">
+                    <TextBlock Text="{Binding [Colors]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
+                    <ComboBox SelectedIndex="{Binding DepthIndex}">
+                      <ComboBoxItem Content="{Binding [Mono]}"/><ComboBoxItem Content="4"/><ComboBoxItem Content="8"/>
+                      <ComboBoxItem Content="16"/><ComboBoxItem Content="32"/><ComboBoxItem Content="64"/>
+                      <ComboBoxItem Content="128"/><ComboBoxItem Content="256"/>
+                    </ComboBox>
+                  </StackPanel>
                   <StackPanel Grid.Column="2">
-                    <TextBlock Text="Codec2" Style="{StaticResource Note}" Margin="0,0,0,5"/>
-                    <ComboBox SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch">
+                    <TextBlock Text="{Binding [Bitrate]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
+                    <ComboBox SelectedIndex="{Binding ModeIndex}" Visibility="{Binding Codec2,Converter={StaticResource Visible}}">
                       <ComboBoxItem Content="{Binding [Auto]}"/><ComboBoxItem Content="700C"/><ComboBoxItem Content="1300"/><ComboBoxItem Content="1600"/><ComboBoxItem Content="2400"/><ComboBoxItem Content="3200"/>
+                    </ComboBox>
+                    <ComboBox SelectedIndex="{Binding ModeIndex}" Visibility="{Binding Amr,Converter={StaticResource Visible}}" ToolTip="{Binding [AmrHint]}">
+                      <ComboBoxItem Content="{Binding [Auto]}"/><ComboBoxItem Content="4750"/><ComboBoxItem Content="5150"/>
+                      <ComboBoxItem Content="{Binding [AmrBalanced]}"/><ComboBoxItem Content="6700"/><ComboBoxItem Content="7400"/>
+                    </ComboBox>
+                    <ComboBox SelectedIndex="{Binding ModeIndex}" Visibility="{Binding Opus,Converter={StaticResource Visible}}" ToolTip="{Binding [OpusHint]}">
+                      <ComboBoxItem Content="{Binding [Auto]}"/>
+                      <ComboBoxItem Content="4000"/><ComboBoxItem Content="4500"/><ComboBoxItem Content="5000"/>
+                      <ComboBoxItem Content="5500"/><ComboBoxItem Content="6000"/>
+                      <ComboBoxItem Content="8000"/><ComboBoxItem Content="12000"/><ComboBoxItem Content="16000"/>
+                      <ComboBoxItem Content="24000"/><ComboBoxItem Content="32000"/>
                     </ComboBox>
                   </StackPanel>
                 </Grid>
+                <DockPanel Margin="0,2,0,10" Visibility="{Binding Hex,Converter={StaticResource Visible}}">
+                  <TextBlock Text="{Binding [HexCorrection]}" Style="{StaticResource Note}" Margin="0,0,12,0"/>
+                  <ComboBox SelectedIndex="{Binding HexEcc}" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="{Binding [HexOff]}"/>
+                    <ComboBoxItem Content="{Binding [HexStandard]}"/>
+                    <ComboBoxItem Content="{Binding [HexStrong]}"/>
+                  </ComboBox>
+                </DockPanel>
                 <WrapPanel Margin="0,2,0,7">
                   <CheckBox Content="{Binding [Normalize]}" IsChecked="{Binding Normalize}" Margin="0,0,20,0"/>
                   <CheckBox Content="{Binding [Silence]}" IsChecked="{Binding Silence}"/>
@@ -100,7 +144,11 @@
                   <StackPanel Margin="5,5,5,8">
                     <CheckBox IsChecked="{Binding Metadata}" Content="{Binding [Meta]}"/>
                     <CheckBox IsChecked="{Binding Series}" Content="{Binding [Series]}"/>
-                    <Grid Margin="0,8,0,0">
+                    <StackPanel Margin="0,8,0,0" Visibility="{Binding Hex,Converter={StaticResource Visible}}">
+                      <TextBlock Text="{Binding [Grid]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
+                      <ComboBox ItemsSource="{Binding HexMatrices}" SelectedIndex="{Binding HexVersion}"/>
+                    </StackPanel>
+                    <Grid Margin="0,8,0,0" Visibility="{Binding Jab,Converter={StaticResource Visible}}">
                       <Grid.ColumnDefinitions><ColumnDefinition Width="85"/><ColumnDefinition/><ColumnDefinition Width="110"/></Grid.ColumnDefinitions>
                       <StackPanel>
                         <TextBlock Text="{Binding [Colors]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
@@ -161,7 +209,8 @@
             </Border>
             <Border Style="{StaticResource Card}" Margin="0,15,0,0">
               <StackPanel>
-                <DockPanel ToolTip="{Binding [PrintHint]}">
+                <TextBlock Text="{Binding HexHint}" TextWrapping="Wrap" Style="{StaticResource Note}" Visibility="{Binding Hex,Converter={StaticResource Visible}}"/>
+                <DockPanel ToolTip="{Binding [PrintHint]}" Visibility="{Binding Jab,Converter={StaticResource Visible}}">
                   <TextBlock Style="{StaticResource H2}" Text="A4" FontSize="15"/>
                   <Button Tag="Print" DockPanel.Dock="Right" Style="{StaticResource Quiet}" IsEnabled="{Binding Generated}" Content="{Binding [Print]}"/>
                   <TextBlock DockPanel.Dock="Right" Margin="0,0,12,0" Text="{Binding CmLabel}" VerticalAlignment="Center">
@@ -175,16 +224,17 @@
                   <Button x:Name="MoreButton" DockPanel.Dock="Right" Tag="More" Content="{Binding [More]}" Style="{StaticResource Quiet}" Margin="5,0,0,0">
                     <Button.ContextMenu><ContextMenu>
                       <MenuItem Tag="Wav" Header="{Binding [Wav]}" Click="MenuClick" IsEnabled="{Binding HasAudio}"/>
+                      <MenuItem Tag="Opus" Header="Ogg Opus (.opus)" Click="MenuClick" IsEnabled="{Binding Ready}" Visibility="{Binding Opus,Converter={StaticResource Visible}}"/>
                       <MenuItem Tag="All" Header="{Binding [All]}" Click="MenuClick" IsEnabled="{Binding Generated}"/>
                       <MenuItem Tag="Sheet" Header="{Binding [Sheet]}" Click="MenuClick" Visibility="{Binding CanSheet,Converter={StaticResource Visible}}"/>
                       <Separator/>
                       <MenuItem Tag="CopyNote" Header="{Binding [CopyNote]}" Click="MenuClick" IsEnabled="{Binding CanCreate}"/>
                     </ContextMenu></Button.ContextMenu>
                   </Button>
-                  <UniformGrid Rows="1" Columns="4" IsEnabled="{Binding Generated}">
+                  <UniformGrid Rows="1" IsEnabled="{Binding Generated}">
                     <Button Tag="PNG" Content="PNG" Style="{StaticResource Quiet}" Margin="0,0,5,0"/>
-                    <Button Tag="SVG" Content="SVG" Style="{StaticResource Quiet}" Margin="0,0,5,0"/>
-                    <Button Tag="PDF" Content="PDF" Style="{StaticResource Quiet}" Margin="0,0,5,0"/>
+                    <Button Tag="SVG" Content="SVG" Style="{StaticResource Quiet}" Margin="0,0,5,0" Visibility="{Binding Jab,Converter={StaticResource Visible}}"/>
+                    <Button Tag="PDF" Content="PDF" Style="{StaticResource Quiet}" Margin="0,0,5,0" Visibility="{Binding Jab,Converter={StaticResource Visible}}"/>
                     <Button Tag="Copy" FontFamily="Segoe MDL2 Assets" Content="&#xE8C8;" Style="{StaticResource Quiet}" ToolTip="{Binding [Copy]}"/>
                   </UniformGrid>
                 </DockPanel>

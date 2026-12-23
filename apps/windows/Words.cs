@@ -23,7 +23,7 @@ internal sealed partial class Studio
         if (language)
         {
             English = !English;
-            matrices = null;
+            matrices = hexMatrices = null;
             message = "";
         }
         else Dark = !Dark;
@@ -57,6 +57,23 @@ internal sealed partial class Studio
         ["Start"] = ("Начало", "Start"),
         ["End"] = ("Конец", "End"),
         ["Settings"] = ("Сжатие и код", "Audio & code"),
+        ["Format"] = ("Тип кода", "Code type"),
+        ["Codec"] = ("Аудиокодек", "Audio codec"),
+        ["OpusHint"] = ("4000–6000 бит/с для коротких голосовых заметок. Начните с 6000 и снижайте битрейт, если места мало.", "4000–6000 bit/s for voice notes. Start at 6000 and lower the rate if space is tight."),
+        ["AmrBalanced"] = ("5900 · Баланс", "5900 · Balanced"),
+        ["AmrHint"] = ("Для речи. 5900 бит/с — около 7,4 КБ за 10 секунд. Нужен Player 1.4 или новее.", "For speech. At 5900 bit/s, 10 seconds take about 7.4 KB. Requires Player 1.4 or later."),
+        ["Bitrate"] = ("Битрейт, бит/с", "Bitrate, bit/s"),
+        ["Mono"] = ("Чёрно-белый", "Black and white"),
+        ["HexCorrection"] = ("Коррекция ошибок", "Error correction"),
+        ["HexOff"] = ("Без коррекции · HMX1", "Off · HMX1"),
+        ["HexStandard"] = ("Стандартная · HMX2", "Standard · HMX2"),
+        ["HexStrong"] = ("Усиленная для камеры · HMX2", "Strong for camera · HMX2"),
+        ["LegacyHint"] = ("HMX1 совместим со старыми версиями. Для съёмки камерой включите усиленную коррекцию.", "HMX1 is compatible with older versions. For camera scanning, select strong correction."),
+        ["LegacyAmrHint"] = ("Для AMR-NB нужен Player 1.4 или новее. Для съёмки камерой включите усиленную коррекцию.", "AMR-NB requires Player 1.4 or later. For camera scanning, select strong correction."),
+        ["CameraAmrHint"] = ("Для AMR-NB нужен Player 1.4 или новее. Нажмите на код, чтобы увеличить его. Для плотных сеток используйте HexMatrix HD.", "AMR-NB requires Player 1.4 or later. Click the code to enlarge it. Use HexMatrix HD for dense grids."),
+        ["CameraHint"] = ("Для чтения нужен Player 1.3 или новее. Нажмите на код, чтобы увеличить его для камеры. Для плотных сеток используйте HexMatrix HD.", "Requires Player 1.3 or later. Click the code to enlarge it for the camera. Use HexMatrix HD for dense grids."),
+        ["Extract"] = ("Сохранить вложенный файл без изменений? Выберите «Нет», чтобы открыть звук в редакторе.", "Save the original file? Choose No to edit the audio instead."),
+        ["HexError"] = ("Откройте оригинальный PNG HexMatrix с белой рамкой.", "Open the original HexMatrix PNG with its white border."),
         ["Profile"] = ("Профиль", "Profile"),
         ["Compatibility"] = ("Совместимость", "Maximum compatibility"),
         ["Balance"] = ("Баланс", "Balanced"),
@@ -86,7 +103,7 @@ internal sealed partial class Studio
         ["Matrix"] = ("Матрица", "Matrix"),
         ["Duration"] = ("Длина / максимум в коде", "Length / single limit"),
         ["Original"] = ("Оригинал / сжатие", "Original / ratio"),
-        ["Packed"] = ("Codec2 + заголовок", "Codec2 + header"),
+        ["Packed"] = ("Аудио + заголовок", "Audio + header"),
         ["Size"] = ("Данные / ёмкость", "Data / capacity"),
         ["Recommended"] = ("Печать от", "Print from"),
         ["colors"] = ("цв.", "colors"),
@@ -114,6 +131,6 @@ internal sealed partial class Studio
         ["Page"] = ("Часть", "Part"),
         ["PrintHint"] = ("Размер с белой рамкой. Оранжевый цвет означает, что код меньше рекомендованного.", "Includes white border. Orange indicates a size below the recommendation."),
         ["RecordHint"] = ("Выберите микрофон. При записи до 10 минут паузы можно пропускать.", "Choose a microphone. Record up to 10 minutes with pauses."),
-        ["PcmHint"] = ("Попробуйте WAV, MP3 или M4A до 10 минут. Для сжатых форматов нужны локальные декодеры Windows.", "Try WAV, MP3 or M4A up to 10 minutes. Compressed formats require local Windows decoders.")
+        ["PcmHint"] = ("Откройте WAV, MP3, M4A или Ogg Opus до 10 минут. Для MP3 и M4A нужны декодеры Windows.", "Open WAV, MP3, M4A or Ogg Opus up to 10 minutes. MP3 and M4A require Windows decoders.")
     };
 }

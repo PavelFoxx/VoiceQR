@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
-    <application android:allowBackup="false" android:label="VoiceQR Player"
+    <application android:allowBackup="false" android:label="${playerLabel}"
         android:icon="@drawable/voiceqr" android:theme="@style/Theme.Voice">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

@@ -6,16 +6,20 @@ plugins {
 android {
     namespace = "dev.voiceqr.player"
     compileSdk = 35
-    ndkVersion = "28.2.13676358"
+    ndkVersion = providers.gradleProperty("voiceqr.ndk").getOrElse("28.2.13676358")
+    providers.gradleProperty("voiceqr.buildTools").orNull?.let { buildToolsVersion = it }
     defaultConfig {
         applicationId = "dev.voiceqr.player"
+        val parallelInstall = providers.gradleProperty("voiceqr.parallelInstall").orNull == "true"
+        if (parallelInstall) applicationIdSuffix = ".parallel"
+        manifestPlaceholders["playerLabel"] = if (parallelInstall) "VoiceQR Player 1.5" else "VoiceQR Player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 6
+        versionName = "1.5"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {
-            cmake { arguments += listOf("-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release") }
+            cmake { arguments += listOf("-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON") }
         }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

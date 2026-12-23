@@ -13,7 +13,7 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(70) };
     readonly SemaphoreSlim processor = new(1, 1);
     CancellationTokenSource? rebuild;
-    Settings settings = new();
+    Settings settings = Settings.Fresh();
     Capture? input;
     Note? current;
     ulong seriesId;
@@ -37,7 +37,7 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
     public bool HasAudio => Raw.Length > 0;
     public bool Ready => Preview != null;
     public bool Generated => Symbols.Length > 0;
-    public bool CanSheet => Symbols.Length is > 1 and <= 16;
+    public bool CanSheet => Jab && Symbols.Length is > 1 and <= 16;
     public bool CanCreate => Preview?.Plan.Fits == true && !Busy;
     public bool CanRecord => Devices.Length > 0;
     public bool Many => Symbols.Length > 1;
@@ -64,14 +64,51 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
         }
     }
 
-    static readonly int[] Modes = [0, 700, 1300, 1600, 2400, 3200];
+    public bool Hex => settings.HexMatrix;
+    public int HexEcc
+    {
+        get => settings.HexEcc;
+        set { if (value is >= 0 and <= 2) Edit(settings with { HexEcc = value }); }
+    }
+    public string HexHint => this[HexEcc == 0 ? (Amr ? "LegacyAmrHint" : "LegacyHint") : (Amr ? "CameraAmrHint" : "CameraHint")];
+    public bool Jab => !Hex;
+    public bool Opus => settings.Opus;
+    public bool Amr => settings.Codec == AudioCodec.AmrNb;
+    public bool Codec2 => settings.Codec == AudioCodec.Codec2;
+    public int FormatIndex
+    {
+        get => Hex ? 1 : 0;
+        set { if (value is 0 or 1) Edit(settings with { HexMatrix = value == 1 }); }
+    }
+    public int CodecIndex
+    {
+        get => (int)settings.Codec;
+        set
+        {
+            if (value is < 0 or > 2 || value == CodecIndex) return;
+            var codec = (AudioCodec)value;
+            Edit(settings with { Codec = codec, Mode = codec == AudioCodec.AmrNb ? 5900 : 0 });
+        }
+    }
+    public int DepthIndex
+    {
+        get => Math.Max(0, settings.Depth - 1);
+        set { if (value is >= 0 and <= 7) Edit(settings with { Depth = value == 0 ? 0 : value + 1 }); }
+    }
+    public int HexVersion
+    {
+        get => settings.HexVersion;
+        set { if (value is >= 0 and <= 40) Edit(settings with { HexVersion = value }); }
+    }
     public int ModeIndex
     {
-        get => Array.IndexOf(Modes, settings.Mode);
-        set { if (value >= 0 && value < Modes.Length) Edit(settings with { Mode = Modes[value] }); }
+        get => Array.IndexOf(settings.Rates, settings.Mode);
+        set { if (value >= 0 && value < settings.Rates.Length) Edit(settings with { Mode = settings.Rates[value] }); }
     }
-    string[]? matrices;
-    public string[] Matrices => matrices ??= new[] { this["Smallest"] }.Concat(Enumerable.Range(1, 32).Select(v => $"V{v}    ·    {17 + v * 4} × {17 + v * 4}")).ToArray();
+    string[]? matrices, hexMatrices;
+    string[] Versions(int max) => new[] { this["Smallest"] }.Concat(Enumerable.Range(1, max).Select(v => $"V{v}    ·    {17 + v * 4} × {17 + v * 4}")).ToArray();
+    public string[] Matrices => matrices ??= Versions(32);
+    public string[] HexMatrices => hexMatrices ??= Versions(40);
     public string[] EccLevels { get; } = Enumerable.Range(1, 10).Select(e => $"ECC {e}").ToArray();
     public int ColorIndex
     {
@@ -132,7 +169,7 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
     public string RecordLabel => this[Recording ? "Stop" : "Record"];
     public string RecordGlyph => Recording ? "\uE71A" : "\uE720";
     public string GenerateLabel => this[Generated ? "Save" : "Create"];
-    public string CodecLabel => Preview == null ? "Codec2" : $"Codec2  ·  {Preview.Plan.Mode}";
+    public string CodecLabel => settings.CodecName + (Preview == null ? "" : $"  ·  {Preview.Plan.Mode}");
     public string Status => saving ? this["Saving"] : Busy ? this["Wait"] : message;
     public bool Over => Preview?.Plan.Fits == false;
     public string Hint => Over ? this["TooLong"] : Generated ? this["Verified"] : this["Empty"];
@@ -148,12 +185,13 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
             string bytes = this["B"];
             return new Dictionary<string, string>
             {
-                [this["Matrix"]] = $"{p.Cells} × {p.Cells}  ·  {settings.Colors} {this["colors"]}  ·  ECC {settings.Ecc}",
+                [this["Matrix"]] = Hex ? $"{p.Cells} × {p.Cells}  ·  {1 << settings.Depth} {this["colors"]}  ·  {(HexEcc == 0 ? "HMX1" : "HMX2")}" :
+                    $"{p.Cells} × {p.Cells}  ·  {settings.Colors} {this["colors"]}  ·  ECC {settings.Ecc}",
                 [this["Duration"]] = $"{p.Seconds:0.00} {this["s"]}   /   {p.Limit:0.00} {this["s"]}",
                 [this["Original"]] = $"{x.Original.Length * 2:N0} {bytes}   ·   {x.Original.Length * 2d / p.Audio:0.#}×",
                 [this["Packed"]] = $"{p.Audio:N0} + {p.Header} {bytes}",
                 [this["Size"]] = $"{p.Total:N0} / {p.Capacity:N0} {bytes}" + (p.Parts > 1 ? $" × {p.Parts}" : ""),
-                [this["Recommended"]] = $"{p.Cm:0.0} {this["cm"]}"
+                [Hex ? "PNG" : this["Recommended"]] = Hex ? $"{(p.Cells + 8) * 16} × {(p.Cells + 8) * 16} px" : $"{p.Cm:0.0} {this["cm"]}"
             }.ToArray();
         }
     }
@@ -261,17 +299,35 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
     public void Reset()
     {
         Invalidate();
-        settings = new(); Raw = []; Levels = []; current = null;
+        settings = Settings.Fresh(); Raw = []; Levels = []; current = null;
         Dirty = false; cm = 12; compare = 0;
         Change();
     }
 
-    public Task Import(string? file) => Run(async () =>
+    Settings FreshRecording() => settings with
     {
-        var raw = await Task.Run(() => Audio.Load(file));
+        Title = "", Created = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+        Start = 0, End = 1
+    };
+
+    public Task Import(string? file, byte[]? embedded = null, bool fromHex = false) => Run(async () =>
+    {
+        if (embedded == null && file != null && Path.GetExtension(file).ToLowerInvariant() is ".opus" or ".ogg" or ".vqr")
+        {
+            if (new FileInfo(file).Length > Core.MaxFile) throw new InvalidDataException("Opus / VQR");
+            embedded = await File.ReadAllBytesAsync(file);
+        }
+        var raw = await Task.Run(() => embedded == null ? Audio.Load(file) : Core.UnpackAudio(embedded));
+        var next = file == null ? Settings.Fresh() : FreshRecording();
+        if (fromHex) next = next with { HexMatrix = true };
+        if (embedded != null)
+        {
+            var format = Core.AudioFormat(embedded);
+            next = next with { Codec = format.Codec, Mode = format.Mode };
+        }
         Reset();
         Raw = raw;
-        settings = settings with { Title = file == null ? this["DemoTitle"] : Shorten(Path.GetFileNameWithoutExtension(file)) };
+        settings = next with { Title = file == null ? this["DemoTitle"] : Shorten(Path.GetFileNameWithoutExtension(file)) };
         Dirty = file != null;
         await BuildAsync(file == null);
     });
@@ -343,9 +399,10 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
             if (samples.Length > 0)
             {
                 var title = HasAudio ? "" : Title;
+                var next = FreshRecording();
                 Reset();
                 Raw = samples;
-                settings = settings with { Title = title.Length > 0 ? title : this["Note"] + " " + DateTime.Now.ToString("HH.mm") };
+                settings = next with { Title = title.Length > 0 ? title : this["Note"] + " " + DateTime.Now.ToString("HH.mm") };
                 Dirty = true;
                 _ = BuildAsync(false);
             }
@@ -399,7 +456,7 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
             else
             {
                 if (position >= 1) position = 0;
-                player.Play(compare == 0 ? audio.Original : audio.Restored, compare == 0 ? Audio.Rate : 8000, position);
+                player.Play(compare == 0 ? audio.Original : audio.Restored, compare == 0 ? Audio.Rate : audio.Plan.SampleRate, position);
                 playing = true;
             }
             Change(nameof(PlayGlyph), nameof(CurrentTime), nameof(Position));

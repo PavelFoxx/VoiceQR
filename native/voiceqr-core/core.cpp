@@ -1,12 +1,16 @@
 #include "codec2.h"
+#include "opus_audio.h"
 #include "voiceqr.h"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <vector>
+#include <interf_dec.h>
+#include <interf_enc.h>
 extern "C" {
 #include "jabcode.h"
 int jabByteCapacity(int, int, int);
@@ -147,15 +151,29 @@ extern "C" int vq_scan(const byte *rgba, int w, int h, int stride, byte *out,
 }
 
 namespace {
+enum VqrCodec : byte { Codec2 = 1, AmrNb = 2 };
 struct Frame {
   int mode, bits, samples;
+  VqrCodec codec = Codec2;
+  int delay = 0;
+
+  int rate() const { return bits * 8000 / samples; }
+  int packedBits(int count) const {
+    return ((count + delay + samples - 1) / samples) * bits;
+  }
+  int limit() const { return codec == AmrNb ? VQ_AMR_LIMIT : VQ_LIMIT; }
 };
 using C2 = std::unique_ptr<CODEC2, decltype(&codec2_destroy)>;
-Frame frame(int bitrate) {
+const std::vector<Frame> &formats() {
   static const auto frames = [] {
     const int ids[] = {CODEC2_MODE_700C, CODEC2_MODE_1300, CODEC2_MODE_1600,
                        CODEC2_MODE_2400, CODEC2_MODE_3200};
-    std::vector<Frame> result;
+    // AMR-NB speech bits in RFC 4867 order. The 5 ms encoder lookahead
+    // is flushed at end of stream and skipped on playback.
+    std::vector<Frame> result = {
+        {MR475, 95, 160, AmrNb, 40}, {MR515, 103, 160, AmrNb, 40},
+        {MR59, 118, 160, AmrNb, 40}, {MR67, 134, 160, AmrNb, 40},
+        {MR74, 148, 160, AmrNb, 40}};
     for (int id : ids) {
       C2 c(codec2_create(id), codec2_destroy);
       if (c)
@@ -164,8 +182,11 @@ Frame frame(int bitrate) {
     }
     return result;
   }();
-  for (auto f : frames)
-    if (f.bits * 8000 == bitrate * (int64_t)f.samples)
+  return frames;
+}
+Frame frame(int bitrate) {
+  for (auto f : formats())
+    if (f.rate() == bitrate)
       return f;
   return {-1, 0, 0};
 }
@@ -223,33 +244,42 @@ extern "C" int vq_header(const char *title, uint32_t timestamp) {
          (len ? len + 2 : 0);
 }
 extern "C" int vq_audio_bytes(int rate, int count) {
+  if (voiceopus::valid(rate))
+    return voiceopus::audioBytes(rate, count);
   auto f = frame(rate);
   if (f.mode < 0 || count <= 0 || count > VQ_SAMPLES)
     return VQ_SIZE;
-  return (((count + f.samples - 1) / f.samples) * f.bits + 7) / 8;
+  return (f.packedBits(count) + 7) / 8;
 }
 extern "C" int vq_max_samples(int rate, int budget) {
+  if (voiceopus::valid(rate))
+    return voiceopus::maxCount(rate, budget);
   auto f = frame(rate);
   if (f.mode < 0 || budget <= 0)
     return 0;
-  return (int)std::min<int64_t>(VQ_SAMPLES,
-                                (int64_t)budget * 8 / f.bits * f.samples);
+  return (int)std::clamp<int64_t>(
+      (int64_t)budget * 8 / f.bits * f.samples - f.delay, 0, VQ_SAMPLES);
 }
 extern "C" int vq_encode(const int16_t *pcm, int count, int rate,
                          const char *title, uint32_t timestamp, byte *out,
                          int cap) {
+  if (voiceopus::valid(rate))
+    return voiceopus::encode(pcm, count, rate, title, timestamp, out, cap);
   int h = vq_header(title, timestamp), a = vq_audio_bytes(rate, count);
-  if (!pcm || !out || a < 0 || h < 0 || a + h > cap || a + h > VQ_LIMIT)
-    return VQ_SIZE;
   auto f = frame(rate);
+  if (!pcm || !out || a < 0 || h < 0 || a + h > cap || a + h > f.limit())
+    return VQ_SIZE;
   std::lock_guard<std::mutex> lock(guard);
-  C2 c(codec2_create(f.mode), codec2_destroy);
-  if (!c)
+  C2 c(f.codec == Codec2 ? codec2_create(f.mode) : nullptr, codec2_destroy);
+  std::unique_ptr<void, decltype(&Encoder_Interface_exit)> amr(
+      f.codec == AmrNb ? Encoder_Interface_init(0) : nullptr,
+      Encoder_Interface_exit);
+  if (!c && !amr)
     return VQ_CODEC;
   memset(out, 0, h + a);
   memcpy(out, "VQR", 3);
   out[3] = 1;
-  out[4] = 1;
+  out[4] = f.codec;
   out[5] = f.mode;
   out[6] = h > 19;
   put32(out + 7, count);
@@ -271,33 +301,57 @@ extern "C" int vq_encode(const int16_t *pcm, int count, int rate,
     }
   }
   std::vector<int16_t> buf(f.samples);
-  Bytes bits((f.bits + 7) / 8);
-  for (int i = 0, b = 0; i < count; i += f.samples, b += f.bits) {
+  std::array<byte, 32> bits{};
+  for (int i = 0, b = 0; i < count + f.delay; i += f.samples, b += f.bits) {
     std::fill(buf.begin(), buf.end(), 0);
-    std::copy_n(pcm + i, std::min(f.samples, count - i), buf.data());
-    codec2_encode(c.get(), bits.data(), buf.data());
-    copyBits(out + h, b, bits.data(), 0, f.bits);
+    if (i < count)
+      std::copy_n(pcm + i, std::min(f.samples, count - i), buf.data());
+    if (amr) {
+      // DTX off. All frames have the same type and quality flag, so the
+      // file header replaces the per-frame ToC byte and padding.
+      int n = Encoder_Interface_Encode(amr.get(), static_cast<Mode>(f.mode),
+                                       buf.data(), bits.data(), 0);
+      if (n != 1 + (f.bits + 7) / 8 || bits[0] != (f.mode << 3 | 4))
+        return VQ_CODEC;
+      copyBits(out + h, b, bits.data(), 8, f.bits);
+    } else {
+      codec2_encode(c.get(), bits.data(), buf.data());
+      copyBits(out + h, b, bits.data(), 0, f.bits);
+    }
   }
   put32(out + 15, checksum(out, h + a, 15));
   return h + a;
 }
+extern "C" int vq_sample_rate(const byte *p, int n) {
+  return p && n >= 4 && !memcmp(p, "OggS", 4) ? voiceopus::rate : 8000;
+}
+extern "C" int vq_sample_count(const byte *p, int n) {
+  VQInfo info{};
+  int r = vq_inspect(p, n, &info);
+  return r < 0 ? r : info.samples;
+}
 extern "C" int vq_inspect(const byte *p, int n, VQInfo *info) {
+  if (vq_sample_rate(p, n) == voiceopus::rate)
+    return voiceopus::read(p, n, info);
   if (!p || n < 4 || memcmp(p, "VQR", 3))
     return VQ_FORMAT;
   if (p[3] != 1)
     return VQ_VERSION;
-  if (n < 19 || n > VQ_LIMIT)
+  if (n < 19 || n > VQ_AMR_LIMIT)
     return VQ_CORRUPT;
   if (p[6] > 1)
     return VQ_VERSION;
-  if (p[4] != 1)
-    return VQ_CODEC;
   VQInfo x{};
-  for (int r : {700, 1300, 1600, 2400, 3200})
-    if (frame(r).mode == p[5])
-      x.mode = r;
-  if (!x.mode)
+  const auto &all = formats();
+  auto entry = std::find_if(all.begin(), all.end(), [p](const Frame &f) {
+    return f.codec == p[4] && f.mode == p[5];
+  });
+  if (entry == all.end())
     return VQ_CODEC;
+  auto f = *entry;
+  if (n > f.limit())
+    return VQ_CORRUPT;
+  x.mode = f.rate();
   uint32_t count = read32(p + 7), a = read32(p + 11);
   if (count == 0 || count > VQ_SAMPLES || a != vq_audio_bytes(x.mode, count))
     return VQ_CORRUPT;
@@ -325,8 +379,7 @@ extern "C" int vq_inspect(const byte *p, int n, VQInfo *info) {
   }
   if (n != h + a || checksum(p, n, 15) != read32(p + 15))
     return VQ_CORRUPT;
-  auto f = frame(x.mode);
-  int pad = a * 8 - ((count + f.samples - 1) / f.samples) * f.bits;
+  int pad = a * 8 - f.packedBits(count);
   if (p[n - 1] & ((1 << pad) - 1))
     return VQ_CORRUPT;
   x.samples = count;
@@ -337,6 +390,8 @@ extern "C" int vq_inspect(const byte *p, int n, VQInfo *info) {
   return n;
 }
 extern "C" int vq_decode(const byte *p, int n, int16_t *pcm, int cap) {
+  if (vq_sample_rate(p, n) == voiceopus::rate)
+    return pcm ? voiceopus::read(p, n, nullptr, pcm, cap) : VQ_SIZE;
   VQInfo info{};
   int r = vq_inspect(p, n, &info);
   if (r < 0)
@@ -345,25 +400,36 @@ extern "C" int vq_decode(const byte *p, int n, int16_t *pcm, int cap) {
     return VQ_SIZE;
   auto f = frame(info.mode);
   std::lock_guard<std::mutex> lock(guard);
-  C2 c(codec2_create(f.mode), codec2_destroy);
-  if (!c)
+  C2 c(f.codec == Codec2 ? codec2_create(f.mode) : nullptr, codec2_destroy);
+  std::unique_ptr<void, decltype(&Decoder_Interface_exit)> amr(
+      f.codec == AmrNb ? Decoder_Interface_init() : nullptr,
+      Decoder_Interface_exit);
+  if (!c && !amr)
     return VQ_CODEC;
   std::vector<int16_t> buf(f.samples);
-  Bytes bits((f.bits + 7) / 8);
-  for (int i = 0, b = 0; i < info.samples; i += f.samples, b += f.bits) {
-    std::fill(bits.begin(), bits.end(), 0);
-    copyBits(bits.data(), 0, p + info.header, b, f.bits);
-    codec2_decode(c.get(), buf.data(), bits.data());
-    std::copy_n(buf.data(), std::min(f.samples, info.samples - i), pcm + i);
+  for (int i = -f.delay, b = 0; i < info.samples; i += f.samples, b += f.bits) {
+    std::array<byte, 32> bits{};
+    copyBits(bits.data(), amr ? 8 : 0, p + info.header, b, f.bits);
+    if (amr) {
+      bits[0] = (f.mode << 3) | 4;
+      Decoder_Interface_Decode(amr.get(), bits.data(), buf.data(), 0);
+    } else {
+      codec2_decode(c.get(), buf.data(), bits.data());
+    }
+    int start = std::max(i, 0), end = std::min(i + f.samples, info.samples);
+    std::copy_n(buf.data() + (start - i), end - start, pcm + start);
   }
   return info.samples;
 }
 
-// A sequence wraps the already validated VQR file, preserving frame boundaries
+// A sequence wraps a validated VQR or Ogg Opus file, preserving frame boundaries
 // and predictor state. The outer CRC protects both order and segment bytes.
+static uint32_t fileChecksum(const byte *p, int n) {
+  return vq_sample_rate(p, n) == voiceopus::rate ? checksum(p, n, n) : read32(p + 15);
+}
 extern "C" int vq_split(const byte *data, int n, uint64_t id, int index,
                         int size, byte *out, int cap) {
-  if (!out || !id || size <= 28 || size > 8207 || size > cap ||
+  if (!out || !id || size <= 28 || size > VQ_HEX_LIMIT || size > cap ||
       vq_inspect(data, n, nullptr) < 0)
     return VQ_SIZE;
   int chunk = size - 28, count = (n + chunk - 1) / chunk;
@@ -379,7 +445,7 @@ extern "C" int vq_split(const byte *data, int n, uint64_t id, int index,
   out[14] = len;
   out[15] = len >> 8;
   put32(out + 16, n);
-  put32(out + 20, read32(data + 15));
+  put32(out + 20, fileChecksum(data, n));
   memcpy(out + 28, data + index * chunk, len);
   put32(out + 24, checksum(out, 28 + len, 24));
   return len + 28;
@@ -389,8 +455,8 @@ extern "C" int vq_piece(const byte *p, int n, VQPiece *piece) {
     return VQ_FORMAT;
   if (p[3] != 1)
     return VQ_VERSION;
-  if (n <= 28 || n > 8207 || p[12] >= p[13] || p[13] < 2 ||
-      p[13] > VQ_MAX_PARTS || read32(p + 16) > VQ_LIMIT ||
+  if (n <= 28 || n > VQ_HEX_LIMIT || p[12] >= p[13] || p[13] < 2 ||
+      p[13] > VQ_MAX_PARTS || read32(p + 16) > VQ_OPUS_LIMIT ||
       read32(p + 16) < 19 || n != 28 + p[14] + 256 * p[15] ||
       read32(p + 24) != checksum(p, n, 24))
     return VQ_CORRUPT;
@@ -402,7 +468,7 @@ extern "C" int vq_piece(const byte *p, int n, VQPiece *piece) {
   return n;
 }
 extern "C" int vq_join(const byte *parts, int n, byte *out, int cap) {
-  if (!parts || !out || n < 29 || n > VQ_LIMIT + 28 * VQ_MAX_PARTS)
+  if (!parts || !out || n < 29 || n > VQ_OPUS_LIMIT + 28 * VQ_MAX_PARTS)
     return VQ_SIZE;
   int at = 0, used = 0;
   for (int i = 0; i < parts[13]; i++) {
@@ -420,7 +486,7 @@ extern "C" int vq_join(const byte *parts, int n, byte *out, int cap) {
     at += len + 28;
   }
   if (at != n || used != read32(parts + 16) || used < 19 ||
-      read32(parts + 20) != read32(out + 15))
+      read32(parts + 20) != fileChecksum(out, used))
     return VQ_CORRUPT;
   return vq_inspect(out, used, nullptr);
 }

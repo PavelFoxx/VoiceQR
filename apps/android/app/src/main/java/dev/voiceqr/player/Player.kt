@@ -20,9 +20,13 @@ enum class Page {
     SCAN,
     PLAY,
     HISTORY,
+    FILE,
 }
 
-data class Saved(val file: File, val title: String, val stamp: Long, val samples: Int)
+data class Saved(
+    val file: File, val title: String, val stamp: Long, val samples: Int,
+    val sampleRate: Int, val codec: String,
+)
 
 class VoiceModel(private val app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("preferences", Context.MODE_PRIVATE)
@@ -34,6 +38,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false)
     var history by mutableStateOf(listOf<Saved>())
     var note by mutableStateOf<Note?>(null)
+    var attachment by mutableStateOf<HexFile?>(null)
     var peaks by mutableStateOf(emptyList<Float>())
     var position by mutableIntStateOf(0)
     var playing by mutableStateOf(false)
@@ -98,10 +103,18 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
                 )
             -13 -> t("Не удалось открыть или сохранить файл", "Could not open or save the file")
             -14 -> t("Не удалось запустить звук", "Cannot start playback")
+            -15 -> t("HexMatrix в кадре. Поднесите ближе или нажмите «HexMatrix HD»",
+                "HexMatrix detected. Move closer or tap HexMatrix HD")
+            -16 -> t("HexMatrix в кадре. Держите телефон ровно и коснитесь кода для фокусировки",
+                "HexMatrix detected. Hold steady and tap the code to focus")
+            -17 -> t("Не удалось прочитать снимок. Уберите блики и повторите съёмку или откройте PNG",
+                "Could not read the photo. Avoid glare and retry or open the PNG")
+            -18 -> t("Не удалось сделать снимок. Повторите съёмку", "Could not take a photo. Try again")
             1 -> t("WAV сохранён", "WAV saved")
             2 -> t("Сохранено в истории", "Saved in history")
             3 -> t("Откройте следующую часть", "Open the next part")
-            else -> t("Поместите цветной код в рамку", "Fit the color code inside the frame")
+            4 -> t("Файл сохранён", "File saved")
+            else -> t("Поместите JAB Code или HexMatrix в рамку", "Fit JAB Code or HexMatrix inside the frame")
         }
 
     fun navigate(next: Page) {
@@ -119,7 +132,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         status = 0
     }
 
-    fun canCapture() = !cameraBusy.get()
+    fun canCapture() = !cameraBusy.get() && !busy
 
     fun submitFrame(bitmap: Bitmap) {
         if (!cameraBusy.compareAndSet(false, true)) {
@@ -128,10 +141,33 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             try {
-                if (page == Page.SCAN && !busy) process(bitmap, generation, true)
+                if (page == Page.SCAN && !busy) process(bitmap, generation, ScanSource.LIVE)
             } finally {
                 bitmap.recycle()
                 cameraBusy.set(false)
+            }
+        }
+    }
+
+    fun captureHex(takePhoto: suspend () -> ByteArray) {
+        if (page != Page.SCAN || busy) return
+        val key = ++generation
+        busy = true
+        status = 0
+        viewModelScope.launch {
+            try {
+                val jpeg = withTimeout(12000) { takePhoto() }
+                if (key != generation) return@launch
+                val bmp = withContext(Dispatchers.IO) { cameraSquare(jpeg) }
+                try {
+                    if (key == generation) process(bmp, key, ScanSource.PHOTO)
+                } finally {
+                    bmp.recycle()
+                }
+            } catch (e: Exception) {
+                if (key == generation) status = -18
+            } finally {
+                if (key == generation) busy = false
             }
         }
     }
@@ -144,7 +180,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 val bmp = withContext(Dispatchers.IO) { readPicture(app.contentResolver, uri) }
                 try {
-                    process(bmp, key, false)
+                    process(bmp, key, ScanSource.FILE)
                 } finally {
                     bmp.recycle()
                 }
@@ -156,11 +192,27 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun process(bmp: Bitmap, key: Int, fromCamera: Boolean) {
+    private suspend fun process(bmp: Bitmap, key: Int, source: ScanSource) {
         try {
-            val payload = scanner.scan(bmp)
+            val payload = scanner.scan(bmp, source)
             if (key != generation) return
-            val accepted = series.accept(Note(payload))
+            val hex = HexFile.parse(payload)
+            val data = hex?.data ?: payload
+            val parsed = try {
+                if (hex == null || hex.extension in setOf("vqs", "vqr", "opus", "ogg") ||
+                    (data.size >= 4 && data.decodeToString(0, 4) == "OggS")) Note(data)
+                else null
+            } catch (e: IllegalArgumentException) {
+                if (hex == null) throw e
+                null
+            }
+            if (parsed == null) {
+                attachment = hex
+                page = Page.FILE
+                status = 0
+                return
+            }
+            val accepted = series.accept(parsed)
             if (accepted == null) {
                 pieces = "${series.received} / ${series.count}"
                 status = 3
@@ -171,7 +223,9 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             if (key == generation) {
                 val err = e.message?.toIntOrNull() ?: -5
-                if (!fromCamera || status in listOf(0, -3, -4, -5) || err !in listOf(-3, -4, -5))
+                val guidance = setOf(-3, -4, -5, -15, -16)
+                if (source == ScanSource.PHOTO && err in guidance) status = -17
+                else if (source != ScanSource.LIVE || status == 0 || status in guidance || err !in guidance)
                     status = err
             }
         }
@@ -186,7 +240,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
                 val bars =
                     List(96) { bin ->
                         var peak = 0
-                        for (i in bin * n / 96 until (bin + 1) * n / 96) peak =
+                        for (i in (bin.toLong() * n / 96).toInt() until ((bin + 1L) * n / 96).toInt()) peak =
                             max(peak, abs(shorts[i].toInt()))
                         (peak / 32768f).pow(0.65f)
                     }
@@ -209,7 +263,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
             MessageDigest.getInstance("SHA-256").digest(n.data).joinToString("") {
                 "%02x".format(it)
             }
-        return File(storage, "$hash.vqr")
+        return File(storage, hash + if (n.opus) ".opus" else ".vqr")
     }
 
     fun save() {
@@ -239,14 +293,28 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
 
     fun export(uri: Uri) {
         val bytes = pcm
+        val rate = note?.sampleRate ?: return
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     requireNotNull(app.contentResolver.openOutputStream(uri)).use {
-                        writeWave(it, bytes)
+                        writeWave(it, bytes, rate)
                     }
                 }
                 status = 1
+            } catch (e: Exception) {
+                status = -13
+            }
+        }
+    }
+
+    fun exportOriginal(uri: Uri, bytes: ByteArray) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    requireNotNull(app.contentResolver.openOutputStream(uri)).use { it.write(bytes) }
+                }
+                status = 4
             } catch (e: Exception) {
                 status = -13
             }
@@ -260,7 +328,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
                     storage
                         .listFiles()
                         .orEmpty()
-                        .filter { it.extension == "vqr" && it.length() in 19..262144 }
+                        .filter { it.extension in setOf("vqr", "opus") && it.length() in 19..2500000 }
                         .sortedByDescending { it.lastModified() }
                         .mapNotNull { f ->
                             runCatching {
@@ -270,6 +338,8 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
                                         n.title,
                                         n.timestamp.takeIf { it > 0 } ?: f.lastModified(),
                                         n.samples,
+                                        n.sampleRate,
+                                        n.codec,
                                     )
                                 }
                                 .getOrNull()
@@ -300,7 +370,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         }
         val format =
             AudioFormat.Builder()
-                .setSampleRate(8000)
+                .setSampleRate(requireNotNull(note).sampleRate)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .build()
@@ -320,7 +390,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         try {
             p.playbackParams = PlaybackParams().allowDefaults().setPitch(1f).setSpeed(speed)
         } catch (e: Exception) {
-            check(p.setPlaybackRate((8000 * speed).roundToInt()) == AudioTrack.SUCCESS)
+            check(p.setPlaybackRate((requireNotNull(note).sampleRate * speed).roundToInt()) == AudioTrack.SUCCESS)
         }
     }
 

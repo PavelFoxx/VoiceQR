@@ -10,6 +10,7 @@ mkdir -p "$dir"/{Frameworks,MacOS,Resources} .work/VoiceQR.iconset
 cp native/codec2/COPYING "$dir/Resources/Codec2-LGPL.txt"
 cp native/jabcode/LICENSE "$dir/Resources/JAB-MIT.txt"
 cp docs/licenses/Codec2-ThirdParty.txt "$dir/Resources/"
+cp docs/licenses/OpenCORE-AMR.txt "$dir/Resources/"
 cp tests/fixtures/hello.wav "$dir/Resources/"
 cp apps/desktop/Info.plist "$dir/"
 cp .work/mac/lib{codec2,voiceqr}.dylib "$dir/Frameworks/"

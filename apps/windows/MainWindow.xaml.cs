@@ -63,7 +63,7 @@ public partial class MainWindow : Window
     {
         Loaded -= Start;
         string? path = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault();
-        if (path != null && File.Exists(path) && AudioFile(path)) await Import(path);
+        if (path != null && File.Exists(path) && SupportedFile(path)) await Import(path);
         else await model.Import(null);
     }
 
@@ -71,6 +71,7 @@ public partial class MainWindow : Window
     {
         var error = ex.GetBaseException();
         string hint = error is DllNotFoundException or BadImageFormatException ? model["Missing"] :
+            importing?.EndsWith(".png", StringComparison.OrdinalIgnoreCase) == true ? model["HexError"] :
             importing != null ? model["PcmHint"] : model["Error"];
         MessageBox.Show(this, hint + "\n\n" + error.Message, Title, MessageBoxButton.OK, MessageBoxImage.Warning);
     }
@@ -84,20 +85,47 @@ public partial class MainWindow : Window
         model.Dispose();
     }
 
-    static bool AudioFile(string path) => Path.GetExtension(path).ToLowerInvariant() is ".wav" or ".mp3" or ".m4a";
+    static bool SupportedFile(string path) => Path.GetExtension(path).ToLowerInvariant() is
+        ".wav" or ".mp3" or ".m4a" or ".opus" or ".ogg" or ".vqr" or ".png";
 
     async Task Import(string path)
     {
-        if (!CanReplace()) return;
         importing = path;
-        try { await model.Import(path); }
+        try
+        {
+            if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            {
+                if (CanReplace()) await model.Import(path);
+                return;
+            }
+            (string Extension, byte[] Data)? file = null;
+            await model.Run(async () => file = await Task.Run(() => Core.Extract(path)));
+            if (file is not { } extracted) return;
+            var (ext, data) = extracted;
+            if (ext is "opus" or "ogg" or "vqr")
+            {
+                var answer = MessageBox.Show(this, model["Extract"], "HexMatrix", MessageBoxButton.YesNoCancel,
+                    MessageBoxImage.Question, MessageBoxResult.No);
+                if (answer == MessageBoxResult.Cancel) return;
+                if (answer == MessageBoxResult.No)
+                {
+                    if (CanReplace()) await model.Import(Path.ChangeExtension(path, ext), data, true);
+                    return;
+                }
+            }
+            if (ext is not ("opus" or "ogg" or "vqr" or "vqs" or "wav" or "mp3" or "m4a" or "mp4" or
+                "webm" or "txt" or "jpeg" or "jpg" or "webp" or "png" or "avif" or "pdf")) ext = "bin";
+            var dialog = new SaveFileDialog { FileName = "HexMatrix." + ext, Filter = $"{ext.ToUpperInvariant()}|*.{ext}", DefaultExt = ext };
+            if (dialog.ShowDialog(this) == true) File.WriteAllBytes(dialog.FileName, data);
+        }
+        catch (Exception ex) { Report(ex); }
         finally { importing = null; }
     }
 
     async void DropFile(object sender, DragEventArgs e)
     {
         if (model.Locked || model.Recording || Shade.IsVisible) return;
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length == 1 && AudioFile(files[0]))
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] files && files.Length == 1 && SupportedFile(files[0]))
             await Import(files[0]);
     }
 
@@ -106,9 +134,11 @@ public partial class MainWindow : Window
     void Enlarge(object sender, MouseButtonEventArgs e)
     {
         if (model.Code == null) return;
-        double side = Math.Min(1000, Math.Min(SystemParameters.WorkArea.Height, SystemParameters.WorkArea.Width) - 65);
+        bool cameraCode = model.Hex && model.HexEcc > 0;
+        double side = Math.Min(cameraCode ? 3200 : 1000, Math.Min(SystemParameters.WorkArea.Height, SystemParameters.WorkArea.Width) - 65);
         var big = new Image { Source = model.Code, Stretch = Stretch.Uniform };
-        RenderOptions.SetBitmapScalingMode(big, BitmapScalingMode.NearestNeighbor);
+        RenderOptions.SetBitmapScalingMode(big, cameraCode && model.DepthIndex == 7 ?
+            BitmapScalingMode.HighQuality : BitmapScalingMode.NearestNeighbor);
         var popup = new Window
         {
             Owner = this, Title = model.FileTitle, Width = side, Height = side,
@@ -180,7 +210,7 @@ public partial class MainWindow : Window
                     }
                     break;
                 case "Import":
-                    var pick = new OpenFileDialog { Filter = "WAV, MP3, M4A|*.wav;*.mp3;*.m4a", CheckFileExists = true };
+                    var pick = new OpenFileDialog { Filter = "Audio / HexMatrix PNG|*.wav;*.mp3;*.m4a;*.opus;*.ogg;*.vqr;*.png|HexMatrix PNG|*.png|Ogg Opus|*.opus;*.ogg", CheckFileExists = true };
                     if (pick.ShowDialog(this) == true) await Import(pick.FileName);
                     break;
                 case "Devices": model.RefreshDevices(); break;
@@ -223,7 +253,7 @@ public partial class MainWindow : Window
             }
             return;
         }
-        if (type is not ("Sheet" or "PNG" or "SVG" or "PDF" or "Wav")) return;
+        if (type is not ("Sheet" or "PNG" or "SVG" or "PDF" or "Wav" or "Opus")) return;
         string ext = type == "Sheet" ? "png" : type.ToLowerInvariant();
         if (model.Many && type is "PNG" or "SVG") stem += $"-{model.Selected + 1:000}";
         if (type == "Sheet") stem += "-sheet";
@@ -233,6 +263,7 @@ public partial class MainWindow : Window
         switch (type)
         {
             case "Wav": Audio.Save(path, model.Raw); break;
+            case "Opus": if (preview?.Options.Opus == true) File.WriteAllBytes(path, preview.Data); break;
             case "PNG": File.WriteAllBytes(path, symbols[model.Selected].Png); break;
             case "SVG": File.WriteAllText(path, Export.Svg(symbols[model.Selected], model.Cm)); break;
             case "PDF": Export.Pdf(path, symbols, preview!, model.Cm, model.FileTitle); break;

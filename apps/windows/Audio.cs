@@ -29,6 +29,12 @@ internal static class Audio
         return Read(decoded);
     }
 
+    public static short[] Upsample(short[] pcm)
+    {
+        using var source = new RawSourceWaveStream(new MemoryStream(Bytes(pcm), false), new WaveFormat(8000, 16, 1));
+        return Read(source);
+    }
+
     static short[] Read(WaveStream input)
     {
         if (input.WaveFormat.SampleRate == Rate && input.WaveFormat is
@@ -71,8 +77,8 @@ internal static class Audio
 
     public static short[] Process(short[] input, Settings settings, CancellationToken token)
     {
-        var result = new short[(input.Length + 5) / 6];
-        for (int n = 0; n < result.Length; n++)
+        var result = settings.Opus ? (short[])input.Clone() : new short[(input.Length + 5) / 6];
+        for (int n = 0; !settings.Opus && n < result.Length; n++)
         {
             if ((n & 8191) == 0) token.ThrowIfCancellationRequested();
             double acc = 0;
@@ -90,21 +96,22 @@ internal static class Audio
                 write += stop - from;
                 from = stop;
             }
-            for (int off = 0; off < result.Length; off += 160)
+            int step = settings.Opus ? 960 : 160;
+            for (int off = 0; off < result.Length; off += step)
             {
-                int end = Math.Min(result.Length, off + 160);
+                int end = Math.Min(result.Length, off + step);
                 bool speech = false;
                 for (int i = off; i < end; i++)
                     if (Math.Abs((int)result[i]) > 350) { speech = true; break; }
                 if (!speech) continue;
-                if (off - from > 2800)
+                if (off - from > step * 35 / 2)
                 {
-                    Append(from + 640);
-                    from = off - 640;
+                    Append(from + 4 * step);
+                    from = off - 4 * step;
                 }
                 Append(end);
             }
-            Append(Math.Min(result.Length, from + 640));
+            Append(Math.Min(result.Length, from + 4 * step));
             Array.Resize(ref result, write);
         }
         if (settings.Normalize)

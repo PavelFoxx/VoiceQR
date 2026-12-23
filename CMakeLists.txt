@@ -1,7 +1,47 @@
 cmake_minimum_required(VERSION 3.22)
-project(VoiceQR VERSION 1.0 LANGUAGES C CXX)
+project(VoiceQR VERSION 1.5 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+include(FetchContent)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+function(xiph name dir package sha)
+  set(url "https://downloads.xiph.org/releases/${dir}/${package}.tar.gz")
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.work/${package}.tar.gz")
+    set(url "${CMAKE_CURRENT_SOURCE_DIR}/.work/${package}.tar.gz")
+  endif()
+  FetchContent_Declare(${name} URL "${url}" URL_HASH SHA256=${sha})
+endfunction()
+xiph(ogg ogg libogg-1.3.6 83e6704730683d004d20e21b8f7f55dcb3383cdf84c0daedf30bde175f774638)
+xiph(opus opus opus-1.6.1 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1)
+xiph(opusfile opus opusfile-0.12 118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b)
+FetchContent_MakeAvailable(ogg opus opusfile)
+add_library(opusfile STATIC ${opusfile_SOURCE_DIR}/src/info.c
+  ${opusfile_SOURCE_DIR}/src/internal.c ${opusfile_SOURCE_DIR}/src/opusfile.c
+  ${opusfile_SOURCE_DIR}/src/stream.c)
+target_include_directories(opusfile PUBLIC ${opusfile_SOURCE_DIR}/include)
+target_link_libraries(opusfile PUBLIC opus ogg)
+
+# OpenCORE ships an autotools project. Build just its AMR-NB library using
+# the same source exclusions as amrnb/Makefile.am on all target platforms.
+set(amr_url "https://deb.debian.org/debian/pool/main/o/opencore-amr/opencore-amr_0.1.6.orig.tar.gz")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.work/opencore-amr-0.1.6.tar.gz")
+  set(amr_url "${CMAKE_CURRENT_SOURCE_DIR}/.work/opencore-amr-0.1.6.tar.gz")
+endif()
+FetchContent_Declare(amr URL "${amr_url}"
+  URL_HASH SHA256=483eb4061088e2b34b358e47540b5d495a96cd468e361050fae615b1809dc4a1)
+FetchContent_MakeAvailable(amr)
+set(gsm ${amr_SOURCE_DIR}/opencore/codecs_v2/audio/gsm_amr)
+set(nb ${gsm}/amr_nb)
+file(GLOB amr_sources ${nb}/dec/src/*.cpp ${nb}/enc/src/*.cpp ${nb}/common/src/*.cpp)
+list(FILTER amr_sources EXCLUDE REGEX "/(decoder_gsm_amr|pvgsmamrdecoder|gsmamr_encoder_wrapper)\\.cpp$")
+list(FILTER amr_sources EXCLUDE REGEX "/common/src/(bits2prm|copy|div_32|l_abs|r_fft|vad1|vad2)\\.cpp$")
+add_library(amrnb STATIC ${amr_SOURCE_DIR}/amrnb/wrapper.cpp ${amr_sources})
+set_target_properties(amrnb PROPERTIES CXX_STANDARD 14)
+target_compile_options(amrnb PRIVATE -fwrapv -fno-strict-aliasing)
+target_include_directories(amrnb PUBLIC ${amr_SOURCE_DIR}/amrnb PRIVATE
+  ${amr_SOURCE_DIR}/oscl ${nb}/dec/src ${nb}/common/include ${nb}/dec/include
+  ${gsm}/common/dec/include ${nb}/enc/src)
+
 set(CODEC2_VERSION 2.0.0)
 set(CODEC2_VERSION_MAJOR 2)
 set(CODEC2_VERSION_MINOR 0)
@@ -23,12 +63,19 @@ add_library(jab STATIC ${jab} native/voiceqr-core/pitch.c)
 target_include_directories(jab PRIVATE native/jabcode/src/jabcode)
 target_include_directories(jab PUBLIC native/jabcode/src/jabcode/include)
 target_compile_options(jab PRIVATE -fsigned-char -fwrapv)
-add_library(voiceqr SHARED native/voiceqr-core/core.cpp native/voiceqr-core/paper.cpp native/voiceqr-core/sheet.cpp)
+add_library(voiceqr SHARED native/voiceqr-core/core.cpp native/voiceqr-core/paper.cpp native/voiceqr-core/sheet.cpp
+  native/voiceqr-core/opus_audio.cpp native/voiceqr-core/hexmatrix.cpp
+  native/voiceqr-core/hex_ecc.cpp)
 target_include_directories(voiceqr PRIVATE native/jabcode/src/jabcode)
 target_include_directories(voiceqr PUBLIC native/voiceqr-core)
-target_link_libraries(voiceqr PRIVATE codec2 jab m)
+target_link_libraries(voiceqr PRIVATE codec2 amrnb jab opusfile m)
 if(ANDROID)
-  target_sources(voiceqr PRIVATE apps/android/app/src/main/cpp/jni.cpp)
+  if(CMAKE_HOST_WIN32)
+    # Windows 8.3 paths can hide the "++" suffix of the NDK clang driver.
+    target_link_options(voiceqr PRIVATE --driver-mode=g++)
+  endif()
+  target_sources(voiceqr PRIVATE apps/android/app/src/main/cpp/jni.cpp
+    native/voiceqr-core/hex_camera.cpp)
   target_link_libraries(voiceqr PRIVATE jnigraphics log)
 elseif(APPLE)
   set_target_properties(voiceqr PROPERTIES BUILD_WITH_INSTALL_RPATH YES INSTALL_RPATH "@loader_path")
