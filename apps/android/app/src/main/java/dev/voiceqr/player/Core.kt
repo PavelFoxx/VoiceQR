@@ -1,0 +1,88 @@
+package dev.voiceqr.player
+
+import android.graphics.Bitmap
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+object Core {
+    init {
+        System.loadLibrary("voiceqr")
+    }
+
+    external fun scan(bitmap: Bitmap): ByteArray
+
+    external fun info(data: ByteArray, fields: LongArray): ByteArray
+
+    external fun pcm(data: ByteArray): ByteArray
+
+    external fun join(parts: ByteArray): ByteArray
+}
+
+class Note(val data: ByteArray) {
+    private val fields = LongArray(6)
+    val title = Core.info(data, fields).decodeToString()
+    val samples = fields[0].toInt()
+    val rate = fields[1].toInt()
+    val timestamp = fields[2] * 1000L
+    val series = fields[3]
+    val index = fields[4].toInt()
+    val count = fields[5].toInt()
+}
+
+class Series {
+    private val parts = sortedMapOf<Int, ByteArray>()
+    private var id = 0L
+    private var total = 0
+    val received
+        get() = parts.size
+
+    val count
+        get() = total
+
+    fun clear() {
+        id = 0
+        total = 0
+        parts.clear()
+    }
+
+    fun accept(note: Note): Note? {
+        if (note.count == 0) {
+            clear()
+            return note
+        }
+        if (id != 0L && (id != note.series || note.count != total))
+            throw IllegalArgumentException("-11")
+        total = note.count
+        id = note.series
+        parts[note.index] = note.data
+        if (parts.size != total) return null
+        return try {
+            val stream = ByteArrayOutputStream()
+            parts.values.forEach { stream.write(it) }
+            Note(Core.join(stream.toByteArray()))
+        } finally {
+            clear()
+        }
+    }
+}
+
+fun writeWave(out: OutputStream, pcm: ByteArray) {
+    val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+    header
+        .put("RIFF".toByteArray())
+        .putInt(pcm.size + 36)
+        .put("WAVEfmt ".toByteArray())
+        .putInt(16)
+        .putShort(1)
+        .putShort(1)
+        .putInt(8000)
+        .putInt(16000)
+        .putShort(2)
+        .putShort(16)
+        .put("data".toByteArray())
+        .putInt(pcm.size)
+    out.write(header.array())
+    out.write(pcm)
+}

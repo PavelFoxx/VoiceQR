@@ -1,0 +1,8 @@
+<resources>
+  <style name="Theme.Voice" parent="android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:windowBackground">#101428</item>
+    <item name="android:colorAccent">#5966E8</item>
+    <item name="android:windowNoTitle">true</item>
+  </style>
+</resources>

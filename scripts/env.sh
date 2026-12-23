@@ -1,0 +1,6 @@
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+export JAVA_HOME="${JAVA_HOME:-$root/.work/jdk/Contents/Home}"
+export ANDROID_HOME="${ANDROID_HOME:-$root/.work/sdk}"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$root/.work/gradle-8.11.1/bin:$PATH"

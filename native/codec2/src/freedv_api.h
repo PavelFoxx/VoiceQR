@@ -1,0 +1,218 @@
+/*---------------------------------------------------------------------------*\
+
+  FILE........: freedv_api.h
+  AUTHOR......: David Rowe
+  DATE CREATED: August 2014
+
+  Library of API functions that implement the FreeDV API, useful for
+  embedding FreeDV in other programs.  Please see:
+
+  1. README_freedv.md
+  2. Notes on function use in freedv_api.c
+  3. Simple demo programs in the "demo" directory
+  4. The full featured command line freedv_tx.c and freedv_rx.c programs
+
+\*---------------------------------------------------------------------------*/
+
+/*
+  Copyright (C) 2014 David Rowe
+
+  All rights reserved.
+
+  This program is free software; you can redistribute it and/or modify
+  it under the terms of the GNU Lesser General Public License version 2.1, as
+  published by the Free Software Foundation.  This program is
+  distributed in the hope that it will be useful, but WITHOUT ANY
+  WARRANTY; without even the implied warranty of MERCHANTABILITY or
+  FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
+  License for more details.
+
+  You should have received a copy of the GNU Lesser General Public License
+  along with this program; if not, see <http://www.gnu.org/licenses/>.
+*/
+
+#ifndef __FREEDV_API__
+#define __FREEDV_API__
+
+#include <stdbool.h>
+#include <sys/types.h>
+// This declares a single-precision (float) complex number
+#include "codec2_comp.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// available data modes, mode numbers not listed here are reserved and
+// should not be reused
+#define FREEDV_MODE_DATAC1 10
+#define FREEDV_MODE_DATAC3 12
+#define FREEDV_MODE_DATAC0 14
+#define FREEDV_MODE_DATAC4 18
+#define FREEDV_MODE_DATAC13 19
+#define FREEDV_MODE_DATAC14 20
+#define FREEDV_MODE_DATA_CUSTOM 21
+
+// Sample rates used
+#define FREEDV_FS_8000 8000
+
+// peak (complex) sample value from Tx modulator
+#define FREEDV_PEAK 16384
+
+// Return code flags for freedv_get_rx_status() function
+#define FREEDV_RX_TRIAL_SYNC 0x1  // demodulator has trial sync
+#define FREEDV_RX_SYNC 0x2        // demodulator has sync
+#define FREEDV_RX_BITS 0x4        // data bits have been returned
+#define FREEDV_RX_BIT_ERRORS \
+  0x8  // FEC may not have corrected all bit errors (not all parity checks OK)
+
+// optional operator control of OFDM modem state machine
+#define FREEDV_SYNC_UNSYNC \
+  0  // force sync state machine to lose sync, and search for new sync
+#define FREEDV_SYNC_AUTO 1    // falls out of sync automatically
+#define FREEDV_SYNC_MANUAL 2  // fall out of sync only under operator control
+
+// These macros allow us to disable unwanted modes at compile tine, for example
+// to save memory on embedded systems or the remove need to link other
+// libraries. By default we enable all modes.  Disable during compile time e.g
+// -DFREEDV_MODE_DATAC1_EN=0 will enable all but DATAC1.  Or the other way
+// round -DFREEDV_MODE_EN_DEFAULT=0 -DFREEDV_MODE_DATAC1_EN=1 will enable only
+// DATAC1
+
+#ifndef FREEDV_MODE_EN_DEFAULT
+#define FREEDV_MODE_EN_DEFAULT 1
+#endif
+
+#if !defined(FREEDV_MODE_DATAC0_EN)
+#define FREEDV_MODE_DATAC0_EN FREEDV_MODE_EN_DEFAULT
+#endif
+#if !defined(FREEDV_MODE_DATAC1_EN)
+#define FREEDV_MODE_DATAC1_EN FREEDV_MODE_EN_DEFAULT
+#endif
+#if !defined(FREEDV_MODE_DATAC3_EN)
+#define FREEDV_MODE_DATAC3_EN FREEDV_MODE_EN_DEFAULT
+#endif
+#if !defined(FREEDV_MODE_DATAC4_EN)
+#define FREEDV_MODE_DATAC4_EN FREEDV_MODE_EN_DEFAULT
+#endif
+#if !defined(FREEDV_MODE_DATAC13_EN)
+#define FREEDV_MODE_DATAC13_EN FREEDV_MODE_EN_DEFAULT
+#endif
+#if !defined(FREEDV_MODE_DATAC14_EN)
+#define FREEDV_MODE_DATAC14_EN FREEDV_MODE_EN_DEFAULT
+#endif
+#if !defined(FREEDV_MODE_DATA_CUSTOM_EN)
+#define FREEDV_MODE_DATA_CUSTOM_EN FREEDV_MODE_EN_DEFAULT
+#endif
+
+#define FDV_MODE_ACTIVE(mode_name, var) \
+  ((mode_name##_EN) == 0 ? 0 : (var) == mode_name)
+
+// struct that hold state information for one freedv instance
+struct freedv;
+
+// Extra configuration parameters for FREEDV_MODE_DATA_CUSTOM
+struct freedv_advanced {
+  void *config;  // ptr to struct OFDM_CONFIG
+};
+
+/*---------------------------------------------------------------------------*\
+
+                                 FreeDV API functions
+
+\*---------------------------------------------------------------------------*/
+
+// open, close ----------------------------------------------------------------
+
+struct freedv *freedv_open_advanced(int mode, struct freedv_advanced *adv);
+struct freedv *freedv_open(int mode);
+void freedv_close(struct freedv *freedv);
+
+// Transmit -------------------------------------------------------------------
+
+void freedv_rawdatatx(struct freedv *f, short mod_out[],
+                      unsigned char *packed_payload_bits);
+void freedv_rawdatacomptx(struct freedv *f, COMP mod_out[],
+                          unsigned char *packed_payload_bits);
+int freedv_rawdatapreambletx(struct freedv *f, short mod_out[]);
+int freedv_rawdatapreamblecomptx(struct freedv *f, COMP mod_out[]);
+int freedv_rawdatapostambletx(struct freedv *f, short mod_out[]);
+int freedv_rawdatapostamblecomptx(struct freedv *f, COMP mod_out[]);
+
+// Receive -------------------------------------------------------------------
+
+int freedv_nin(struct freedv *freedv);
+int freedv_rawdatarx(struct freedv *freedv, unsigned char *packed_payload_bits,
+                     short demod_in[]);
+int freedv_rawdatacomprx(struct freedv *freedv,
+                         unsigned char *packed_payload_bits, COMP demod_in[]);
+
+// Helper functions
+// -------------------------------------------------------------------
+
+unsigned short freedv_gen_crc16(unsigned char *bytes, int nbytes);
+void freedv_pack(unsigned char *bytes, unsigned char *bits, int nbits);
+void freedv_unpack(unsigned char *bits, unsigned char *bytes, int nbits);
+unsigned short freedv_crc16_unpacked(unsigned char *bits, int nbits);
+int freedv_check_crc16_unpacked(unsigned char *unpacked_bits, int nbits);
+
+// Set parameters ------------------------------------------------------------
+
+void freedv_set_test_frames(struct freedv *freedv, int test_frames);
+void freedv_set_clip(struct freedv *freedv, bool val);
+void freedv_set_total_bit_errors(struct freedv *freedv, int val);
+void freedv_set_total_bits(struct freedv *freedv, int val);
+void freedv_set_total_bit_errors_coded(struct freedv *freedv, int val);
+void freedv_set_total_bits_coded(struct freedv *freedv, int val);
+void freedv_set_total_packets(struct freedv *freedv, int val);
+void freedv_set_total_packet_errors(struct freedv *freedv, int val);
+void freedv_set_sync(struct freedv *freedv, int sync_cmd);
+void freedv_set_verbose(struct freedv *freedv, int verbosity);
+void freedv_set_tx_bpf(struct freedv *freedv, int val);
+void freedv_set_frames_per_burst(struct freedv *f, int framesperburst);
+int freedv_set_tuning_range(struct freedv *freedv, float val_fmin,
+                            float val_fmax);
+
+// Get parameters
+// -------------------------------------------------------------------------
+
+struct MODEM_STATS;
+
+int freedv_get_version(void);
+char *freedv_get_hash(void);
+int freedv_get_mode(struct freedv *freedv);
+void freedv_get_modem_stats(struct freedv *freedv, int *sync, float *snr_est);
+void freedv_get_modem_extended_stats(struct freedv *freedv,
+                                     struct MODEM_STATS *stats);
+int freedv_get_test_frames(struct freedv *freedv);
+
+int freedv_get_modem_sample_rate(struct freedv *freedv);
+int freedv_get_modem_symbol_rate(struct freedv *freedv);
+int freedv_get_n_max_modem_samples(struct freedv *freedv);
+int freedv_get_n_nom_modem_samples(struct freedv *freedv);
+int freedv_get_n_tx_modem_samples(struct freedv *freedv);
+int freedv_get_n_tx_preamble_modem_samples(struct freedv *freedv);
+int freedv_get_n_tx_postamble_modem_samples(struct freedv *freedv);
+
+// bit error rate stats
+int freedv_get_total_bits(struct freedv *freedv);
+int freedv_get_total_bit_errors(struct freedv *freedv);
+int freedv_get_total_bits_coded(struct freedv *freedv);
+int freedv_get_total_bit_errors_coded(struct freedv *freedv);
+int freedv_get_total_packets(struct freedv *freedv);
+int freedv_get_total_packet_errors(struct freedv *freedv);
+
+int freedv_get_rx_status(struct freedv *freedv);
+
+int freedv_get_sync(struct freedv *freedv);
+
+int freedv_get_bits_per_modem_frame(struct freedv *freedv);
+
+// dump OFDM modem config
+void freedv_ofdm_print_info(struct freedv *freedv);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  //__FREEDV_API__

@@ -1,0 +1,4 @@
+16 colors: 0/3
+32 colors: 0/3
+64 colors: 0/3
+600.0 s, 12 parts, 2448px, 52553 bytes
