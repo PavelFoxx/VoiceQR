@@ -33,7 +33,7 @@ void copyAndInterpolateSubblockFrom16To32(jab_byte* palette, jab_int32 dst_offse
 	memcpy(palette + dst_offset + 84, palette + src_offset + 36, 12);
 	memcpy(palette + dst_offset + 60, palette + src_offset + 24, 12);
 	memcpy(palette + dst_offset + 24, palette + src_offset + 12, 12);
-	memcpy(palette + dst_offset + 0,  palette + src_offset + 0,  12);
+	memmove(palette + dst_offset, palette + src_offset, 12);
 	//interpolate
 	for(jab_int32 j=0; j<12; j++)
 	{
@@ -44,7 +44,7 @@ void copyAndInterpolateSubblockFrom16To32(jab_byte* palette, jab_int32 dst_offse
 	{
 		jab_int32 sum = palette[dst_offset + 24 + j] * 2 + palette[dst_offset + 60 + j];
 		palette[dst_offset + 36 + j] = (jab_byte)(sum / 3);
-		sum = palette[dst_offset + j] + palette[dst_offset + 60 + j] * 2;
+		sum = palette[dst_offset + 24 + j] + palette[dst_offset + 60 + j] * 2;
 		palette[dst_offset + 48 + j] = (jab_byte)(sum / 3);
 	}
 	for(jab_int32 j=0; j<12; j++)
@@ -218,10 +218,10 @@ jab_int32 readColorPaletteInMaster(jab_bitmap* matrix, jab_decoded_symbol* symbo
 		jab_vector2d p1, p2;
 		getColorPalettePosInFP(i, matrix->width, matrix->height, &p1, &p2);
 		//color 0
-		color_index = master_palette_placement_index[i][0] % color_number; //for 4-color and 8-color symbols
+		color_index = jabPaletteSlot(color_number, i, 0);
 		writeColorPalette(matrix, symbol, i, color_index, p1.x, p1.y);
 		//color 1
-		color_index = master_palette_placement_index[i][1] % color_number; //for 4-color and 8-color symbols
+		color_index = jabPaletteSlot(color_number, i, 1);
 		writeColorPalette(matrix, symbol, i, color_index, p2.x, p2.y);
 	}
 
@@ -230,7 +230,7 @@ jab_int32 readColorPaletteInMaster(jab_bitmap* matrix, jab_decoded_symbol* symbo
 	while(color_counter < MIN(color_number, 64))
 	{
 		//color palette 0
-		color_index = master_palette_placement_index[0][color_counter] % color_number; //for 4-color and 8-color symbols
+		color_index = jabPaletteSlot(color_number, 0, color_counter);
 		writeColorPalette(matrix, symbol, 0, color_index, *x, *y);
 		//set data map
 		data_map[(*y) * matrix->width + (*x)] = 1;
@@ -239,7 +239,7 @@ jab_int32 readColorPaletteInMaster(jab_bitmap* matrix, jab_decoded_symbol* symbo
 		getNextMetadataModuleInMaster(matrix->height, matrix->width, (*module_count), x, y);
 
 		//color palette 1
-		color_index = master_palette_placement_index[1][color_counter] % color_number; //for 4-color and 8-color symbols
+		color_index = jabPaletteSlot(color_number, 1, color_counter);
 		writeColorPalette(matrix, symbol, 1, color_index, *x, *y);
 		//set data map
 		data_map[(*y) * matrix->width + (*x)] = 1;
@@ -248,7 +248,7 @@ jab_int32 readColorPaletteInMaster(jab_bitmap* matrix, jab_decoded_symbol* symbo
 		getNextMetadataModuleInMaster(matrix->height, matrix->width, (*module_count), x, y);
 
 		//color palette 2
-		color_index = master_palette_placement_index[2][color_counter] % color_number; //for 4-color and 8-color symbols
+		color_index = jabPaletteSlot(color_number, 2, color_counter);
 		writeColorPalette(matrix, symbol, 2, color_index, *x, *y);
 		//set data map
 		data_map[(*y) * matrix->width + (*x)] = 1;
@@ -257,7 +257,7 @@ jab_int32 readColorPaletteInMaster(jab_bitmap* matrix, jab_decoded_symbol* symbo
 		getNextMetadataModuleInMaster(matrix->height, matrix->width, (*module_count), x, y);
 
 		//color palette 3
-		color_index = master_palette_placement_index[3][color_counter] % color_number; //for 4-color and 8-color symbols
+		color_index = jabPaletteSlot(color_number, 3, color_counter);
 		writeColorPalette(matrix, symbol, 3, color_index, *x, *y);
 		//set data map
 		data_map[(*y) * matrix->width + (*x)] = 1;
@@ -286,6 +286,7 @@ jab_int32 readColorPaletteInMaster(jab_bitmap* matrix, jab_decoded_symbol* symbo
 */
 jab_int32 readColorPaletteInSlave(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_byte* data_map)
 {
+    if (symbol->metadata.Nc > 2) return FATAL_ERROR;
 	//allocate buffer for palette
 	jab_int32 color_number = (jab_int32)pow(2, symbol->metadata.Nc + 1);
 	free(symbol->palette);
@@ -598,36 +599,25 @@ void getPaletteThreshold(jab_byte* palette, jab_int32 color_number, jab_float* p
 */
 void getNextMetadataModuleInMaster(jab_int32 matrix_height, jab_int32 matrix_width, jab_int32 next_module_count, jab_int32* x, jab_int32* y)
 {
-	if(next_module_count % 4 == 0 || next_module_count % 4 == 2)
-	{
-		(*y) = matrix_height - 1 - (*y);
-	}
-	if(next_module_count % 4 == 1 || next_module_count % 4 == 3)
-	{
-		(*x) = matrix_width -1 - (*x);
-	}
-	if(next_module_count % 4 == 0)
-	{
-        if( next_module_count <= 20 ||
-           (next_module_count >= 44  && next_module_count <= 68)  ||
-           (next_module_count >= 96  && next_module_count <= 124) ||
-           (next_module_count >= 156 && next_module_count <= 172))
-		{
-			(*y) += 1;
-		}
-        else if((next_module_count > 20  && next_module_count < 44) ||
-                (next_module_count > 68  && next_module_count < 96) ||
-                (next_module_count > 124 && next_module_count < 156))
-		{
-			(*x) -= 1;
-		}
-	}
-    if(next_module_count == 44 || next_module_count == 96 || next_module_count == 156)
-    {
-        jab_int32 tmp = (*x);
-        (*x) = (*y);
-        (*y) = tmp;
+    // Visit each position in all four corners before advancing along
+    // the next L-shaped ring. Rings 6..9 do not touch alignment marks.
+    int group = next_module_count / 4;
+    int ring = 6;
+    while (group >= 2*ring - 1) {
+        group -= 2*ring - 1;
+        ++ring;
     }
+    int u = group < ring ? ring : 2*ring - 1 - group;
+    int v = group < ring ? group + 1 : ring;
+    // On V1 the fourth ring ends adjacent to the centre line. Continue
+    // on the unoccupied outside row/column so mirrored samples never overlap.
+    if (ring == 10 && (matrix_width == 21 || matrix_height == 21)) {
+        u = group < 10 ? 0 : group - 9;
+        v = group < 10 ? group : 0;
+    }
+    int corner = next_module_count % 4;
+    *x = corner == 1 || corner == 2 ? matrix_width - 1 - u : u;
+    *y = corner >= 2 ? matrix_height - 1 - v : v;
 }
 
 /**
@@ -741,7 +731,25 @@ jab_byte decodeNcModuleColor(jab_byte module1_color, jab_byte module2_color)
 */
 jab_int32 decodeMasterMetadataPartI(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_byte* data_map, jab_int32* module_count, jab_int32* x, jab_int32* y)
 {
-	//decode Nc module color
+    // The first extra reference in a dense palette is white in each
+    // corner. Detect that layout before using it to read the color count.
+    int step = matrix->bits_per_pixel / 8;
+    int threshold[4][3], usable[4], count = 0;
+    for (int i = 0; i < 4; ++i) {
+        jab_vector2d p1, p2;
+        getColorPalettePosInFP(i, matrix->width, matrix->height, &p1, &p2);
+        jab_vector2d p = i < 2 ? p1 : p2;
+        int wx, wy;
+        getNextMetadataModuleInMaster(matrix->height, matrix->width, 4+i, &wx, &wy);
+        const jab_byte *black = matrix->pixel + (p.y*matrix->width + p.x)*step;
+        const jab_byte *white = matrix->pixel + (wy*matrix->width + wx)*step;
+        usable[i] = 1;
+        for (int c = 0; c < 3; ++c) {
+            if (white[c] - black[c] < 65) usable[i] = 0;
+            threshold[i][c] = (black[c] + white[c])/2;
+        }
+        count += usable[i];
+    }
 	jab_byte module_color[MASTER_METADATA_PART1_MODULE_NUMBER];
 	jab_int32 mtx_bytes_per_pixel = matrix->bits_per_pixel / 8;
     jab_int32 mtx_bytes_per_row = matrix->width * mtx_bytes_per_pixel;
@@ -750,7 +758,15 @@ jab_int32 decodeMasterMetadataPartI(jab_bitmap* matrix, jab_decoded_symbol* symb
 	{
 		//decode bit out of the module at (x,y)
 		mtx_offset = (*y) * mtx_bytes_per_row + (*x) * mtx_bytes_per_pixel;
-		jab_byte rgb =  decodeModuleNc(&matrix->pixel[mtx_offset]);
+        jab_byte *sample = matrix->pixel + mtx_offset;
+        int i = *module_count;
+        jab_byte rgb = 0;
+        if (count >= 3 && usable[i]) {
+            for (int c = 0; c < 3; ++c)
+                rgb = (rgb << 1) | (sample[c] > threshold[i][c]);
+        } else {
+            rgb = decodeModuleNc(sample);
+        }
 		if(rgb != 0 && rgb != 3 && rgb != 6)
 		{
 #if TEST_MODE
@@ -824,13 +840,15 @@ jab_int32 decodeMasterMetadataPartII(jab_bitmap* matrix, jab_decoded_symbol* sym
 	jab_uint32 V_length = 10, E_length = 6;
 
 	jab_int32 color_number = (jab_int32)pow(2, symbol->metadata.Nc + 1);
-	jab_int32 bits_per_module = (jab_int32)(log(color_number) / log(2));
+	jab_int32 bits_per_module = color_number == 4 ? 2 : 3;
 
     //read part2
     while(part2_bit_count < MASTER_METADATA_PART2_LENGTH)
     {
 		//decode bits out of the module at (x,y)
-		jab_byte bits = decodeModuleHD(matrix, symbol->palette, color_number, norm_palette, pal_ths, *x, *y);
+		jab_byte bits = color_number > 8
+            ? jabDenseHeader(matrix, symbol, *x, *y)
+            : decodeModuleHD(matrix, symbol->palette, color_number, norm_palette, pal_ths, *x, *y);
 		//write the bits into part2
 		for(jab_int32 i=0; i<bits_per_module; i++)
 		{
@@ -933,6 +951,7 @@ jab_data* readRawModuleData(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_
 {
     jab_int32 color_number = (jab_int32)pow(2, symbol->metadata.Nc + 1);
 	jab_int32 module_count = 0;
+    if (color_number > 8) return jabDenseData(matrix, symbol, data_map);
     jab_data* data = (jab_data*)malloc(sizeof(jab_data) + matrix->width * matrix->height * sizeof(jab_char));
     if(data == NULL)
 	{
@@ -1030,7 +1049,7 @@ jab_data* rawModuleData2RawData(jab_data* raw_module_data, jab_int32 bits_per_mo
 	{
 		for(jab_int32 j=0; j<bits_per_module; j++)
 		{
-			raw_data->data[i * bits_per_module + j] = (raw_module_data->data[i] >> (bits_per_module - 1 - j)) & 0x01;
+			raw_data->data[i * bits_per_module + j] = ((jab_byte)raw_module_data->data[i] >> (bits_per_module - 1 - j)) & 0x01;
 		}
 	}
 	raw_data->length = raw_module_data->length * bits_per_module;
@@ -1296,7 +1315,7 @@ void normalizeColorPalette(jab_decoded_symbol* symbol, jab_float* norm_palette, 
 {
 	for(jab_int32 i=0; i<(color_number * COLOR_PALETTE_NUMBER); i++)
 	{
-		jab_float rgb_max = MAX(symbol->palette[i*3 + 0], MAX(symbol->palette[i*3 + 1], symbol->palette[i*3 + 2]));
+		jab_float rgb_max = MAX(1, MAX(symbol->palette[i*3 + 0], MAX(symbol->palette[i*3 + 1], symbol->palette[i*3 + 2])));
 		norm_palette[i*4 + 0] = (jab_float)symbol->palette[i*3 + 0] / rgb_max;
 		norm_palette[i*4 + 1] = (jab_float)symbol->palette[i*3 + 1] / rgb_max;
 		norm_palette[i*4 + 2] = (jab_float)symbol->palette[i*3 + 2] / rgb_max;
@@ -1312,9 +1331,11 @@ void normalizeColorPalette(jab_decoded_symbol* symbol, jab_float* norm_palette, 
 */
 jab_int32 decodeMaster(jab_bitmap* matrix, jab_decoded_symbol* symbol)
 {
-	if(matrix == NULL)
-	{
-		reportError("Invalid master symbol matrix");
+	if (!matrix || matrix->width < 21 || matrix->height < 21 ||
+        matrix->width > 145 || matrix->height > 145 ||
+        matrix->width % 4 != 1 || matrix->height % 4 != 1)
+    {
+        reportError("Invalid master symbol matrix");
 		return FATAL_ERROR;
 	}
 
@@ -1349,7 +1370,7 @@ jab_int32 decodeMaster(jab_bitmap* matrix, jab_decoded_symbol* symbol)
 		loadDefaultMasterMetadata(matrix, symbol);
 	}
 
-	if (symbol->metadata.Nc == 0) { free(data_map); return JAB_FAILURE; }
+	if (symbol->metadata.Nc < 1 || symbol->metadata.Nc > 7) { free(data_map); return JAB_FAILURE; }
 	//read color palettes
     if(readColorPaletteInMaster(matrix, symbol, data_map, &module_count, &x, &y) < 0)
 	{
@@ -1357,17 +1378,15 @@ jab_int32 decodeMaster(jab_bitmap* matrix, jab_decoded_symbol* symbol)
 		free(data_map); return JAB_FAILURE;
 	}
 
-	//normalize the RGB values in color palettes
-	jab_int32 color_number = (jab_int32)pow(2, symbol->metadata.Nc + 1);
-	jab_float norm_palette[color_number * 4 * COLOR_PALETTE_NUMBER];	//each color contains 4 normalized values, i.e. R, G, B and Luminance
-	normalizeColorPalette(symbol, norm_palette, color_number);
-
-	//get the palette RGB thresholds
-	jab_float pal_ths[3 * COLOR_PALETTE_NUMBER];
-	for(jab_int32 i=0; i<COLOR_PALETTE_NUMBER; i++)
-	{
-		getPaletteThreshold(symbol->palette + (color_number*3)*i, color_number, &pal_ths[i*3]);
-	}
+    int color_number = 1 << (symbol->metadata.Nc + 1);
+    // Only the original palettes use chromaticity matching.
+    jab_float norm_palette[8 * 4 * COLOR_PALETTE_NUMBER];
+    jab_float pal_ths[3 * COLOR_PALETTE_NUMBER];
+    if (color_number <= 8) {
+        normalizeColorPalette(symbol, norm_palette, color_number);
+        for (int i = 0; i < COLOR_PALETTE_NUMBER; ++i)
+            getPaletteThreshold(symbol->palette + color_number*3*i, color_number, &pal_ths[i*3]);
+    }
 
 	//decode metadata PartII
 	if(decode_partI_ret == JAB_SUCCESS)

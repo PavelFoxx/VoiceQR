@@ -23,7 +23,7 @@ internal sealed partial class Studio
         if (language)
         {
             English = !English;
-            matrices = hexMatrices = null;
+            matrices = null;
             message = "";
         }
         else Dark = !Dark;
@@ -37,6 +37,7 @@ internal sealed partial class Studio
     static readonly Dictionary<string, (string Ru, string En)> Text = new()
     {
         ["New"] = ("Новая", "New"),
+        ["Recovered"] = ("Открыт исходный звук. Создайте новый JAB Code. Старая заметка сохранится.", "Opened the original audio. Create a new JAB Code. The old note will be kept."),
         ["Library"] = ("Библиотека", "Library"),
         ["Theme"] = ("Сменить тему", "Change theme"),
         ["Audio"] = ("Голосовая заметка", "Voice note"),
@@ -57,27 +58,15 @@ internal sealed partial class Studio
         ["Start"] = ("Начало", "Start"),
         ["End"] = ("Конец", "End"),
         ["Settings"] = ("Сжатие и код", "Audio & code"),
-        ["Format"] = ("Тип кода", "Code type"),
         ["Codec"] = ("Аудиокодек", "Audio codec"),
         ["OpusHint"] = ("4000–6000 бит/с для коротких голосовых заметок. Начните с 6000 и снижайте битрейт, если места мало.", "4000–6000 bit/s for voice notes. Start at 6000 and lower the rate if space is tight."),
         ["AmrBalanced"] = ("5900 · Баланс", "5900 · Balanced"),
         ["AmrHint"] = ("Для речи. 5900 бит/с — около 7,4 КБ за 10 секунд. Нужен Player 1.4 или новее.", "For speech. At 5900 bit/s, 10 seconds take about 7.4 KB. Requires Player 1.4 or later."),
         ["Bitrate"] = ("Битрейт, бит/с", "Bitrate, bit/s"),
-        ["Mono"] = ("Чёрно-белый", "Black and white"),
-        ["HexCorrection"] = ("Коррекция ошибок", "Error correction"),
-        ["HexOff"] = ("Без коррекции · HMX1", "Off · HMX1"),
-        ["HexStandard"] = ("Стандартная · HMX2", "Standard · HMX2"),
-        ["HexStrong"] = ("Усиленная для камеры · HMX2", "Strong for camera · HMX2"),
-        ["LegacyHint"] = ("HMX1 совместим со старыми версиями. Для съёмки камерой включите усиленную коррекцию.", "HMX1 is compatible with older versions. For camera scanning, select strong correction."),
-        ["LegacyAmrHint"] = ("Для AMR-NB нужен Player 1.4 или новее. Для съёмки камерой включите усиленную коррекцию.", "AMR-NB requires Player 1.4 or later. For camera scanning, select strong correction."),
-        ["CameraAmrHint"] = ("Для AMR-NB нужен Player 1.4 или новее. Нажмите на код, чтобы увеличить его. Для плотных сеток используйте HexMatrix HD.", "AMR-NB requires Player 1.4 or later. Click the code to enlarge it. Use HexMatrix HD for dense grids."),
-        ["CameraHint"] = ("Для чтения нужен Player 1.3 или новее. Нажмите на код, чтобы увеличить его для камеры. Для плотных сеток используйте HexMatrix HD.", "Requires Player 1.3 or later. Click the code to enlarge it for the camera. Use HexMatrix HD for dense grids."),
-        ["Extract"] = ("Сохранить вложенный файл без изменений? Выберите «Нет», чтобы открыть звук в редакторе.", "Save the original file? Choose No to edit the audio instead."),
-        ["HexError"] = ("Откройте оригинальный PNG HexMatrix с белой рамкой.", "Open the original HexMatrix PNG with its white border."),
         ["Profile"] = ("Профиль", "Profile"),
         ["Compatibility"] = ("Совместимость", "Maximum compatibility"),
         ["Balance"] = ("Баланс", "Balanced"),
-        ["Capacity"] = ("Вместимость", "Maximum capacity"),
+        ["Capacity"] = ("Вместимость · 8 цветов", "Capacity · 8 colors"),
         ["Custom"] = ("Свой профиль", "Custom"),
         ["Auto"] = ("Авто", "Auto"),
         ["Normalize"] = ("Нормализация", "Normalize"),
@@ -85,6 +74,8 @@ internal sealed partial class Studio
         ["Advanced"] = ("Параметры кода", "Code settings"),
         ["Meta"] = ("Название и дата внутри кода", "Embed title and date"),
         ["Series"] = ("Разделить длинную запись на серию", "Split long recordings into a series"),
+        ["VsEight"] = ("к 8 цветам", "vs 8 colors"),
+        ["DenseHint"] = ("Нужен Player 1.6+. Для камеры начните с 16 цветов и ECC 3. При 64–256 цветах лучше передать исходный PNG.", "Requires Player 1.6+. For camera scanning start with 16 colors and ECC 3. Send the original PNG for 64–256 colors."),
         ["Colors"] = ("Цвета", "Colors"),
         ["Grid"] = ("Матрица", "Matrix"),
         ["Ecc"] = ("Коррекция", "Correction"),

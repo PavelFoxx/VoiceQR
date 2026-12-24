@@ -316,9 +316,8 @@ struct StudioView: View {
         isOn: bind(\.multiple))
       Divider()
       Picker(t("Цвета", "Colors"), selection: custom(\.colors)) {
-        Text("4").tag(4)
-        Text("8").tag(8)
-      }.pickerStyle(.segmented)
+        ForEach([4, 8, 16, 32, 64, 128, 256], id: \.self) { i in Text(String(i)).tag(i) }
+      }.pickerStyle(.menu)
       Picker(t("Матрица", "Matrix"), selection: custom(\.version)) {
         Text(t("Минимальная", "Smallest fit")).tag(0)
         ForEach(1...32, id: \.self) { i in Text("V\(i)  ·  \(i*4+17) × \(i*4+17)").tag(i) }

@@ -18,7 +18,6 @@ internal sealed record Settings
     public string Title { get; init; } = "";
     public uint Created { get; init; } = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     public bool Metadata { get; init; } = true;
-    public bool HexMatrix { get; init; }
     public AudioCodec Codec { get; init; }
     // Previous library entries only stored the Opus flag.
     public bool Opus
@@ -28,12 +27,6 @@ internal sealed record Settings
     }
     [System.Text.Json.Serialization.JsonIgnore]
     public string CodecName => Codec == AudioCodec.AmrNb ? "AMR-NB" : Codec.ToString();
-    public int Depth { get; init; } = 8;
-    public int HexVersion { get; init; }
-    // Missing in 1.1 libraries. Leave those notes at level zero to reopen
-    // their original symbols without changing capacity or splitting.
-    public int HexEcc { get; init; }
-    public static Settings Fresh() => new() { HexEcc = 2 };
     public static readonly int[] Codec2Rates = [0, 700, 1300, 1600, 2400, 3200];
     public static readonly int[] AmrRates = [0, 4750, 5150, 5900, 6700, 7400];
     public static readonly int[] OpusRates = [0, 4000, 4500, 5000, 5500, 6000, 8000, 12000, 16000, 24000, 32000];
@@ -47,6 +40,7 @@ internal sealed record Settings
     };
     public int Mode { get; init; }
     public int Profile { get; init; } = 1;
+    public static readonly int[] Palettes = [4, 8, 16, 32, 64, 128, 256];
     public int Colors { get; init; } = 8;
     public int Version { get; init; }
     public int Ecc { get; init; } = 3;
@@ -71,10 +65,8 @@ internal sealed record Plan(int Mode, int Version, int Capacity, int Audio, int 
 
     public static Plan Choose(Settings s, int samples)
     {
-        int CapacityAt(int v) => s.HexMatrix ? Core.vq_hex_capacity_ecc(v, s.Depth, s.HexEcc) : Core.vq_capacity(s.Colors, v, s.Ecc);
-        int last = s.HexMatrix ? 40 : 32;
-        int requested = s.HexMatrix ? s.HexVersion : s.Version;
-        int version = requested == 0 ? last : requested;
+        int CapacityAt(int v) => Core.vq_capacity(s.Colors, v, s.Ecc);
+        int version = s.Version == 0 ? 32 : s.Version;
         int max = CapacityAt(version);
         int header = s.Opus ? Core.vq_opus_header(s.Label, s.Stamp) : Core.vq_header(s.Label, s.Stamp);
         if (header < 0 || samples < 1 || samples > (s.Opus ? VoiceQR.Audio.Max : 4800000) || !s.Rates.Contains(s.Mode))
@@ -83,8 +75,8 @@ internal sealed record Plan(int Mode, int Version, int Capacity, int Audio, int 
             .FirstOrDefault(m => Core.vq_audio_bytes(m, samples) + header <= max, s.Rates[1]);
         int audio = Core.vq_audio_bytes(mode, samples);
         if (audio < 1) throw new InvalidDataException("Audio");
-        if (requested == 0)
-            version = Enumerable.Range(1, last).FirstOrDefault(v => CapacityAt(v) >= header + audio, last);
+        if (s.Version == 0)
+            version = Enumerable.Range(1, 32).FirstOrDefault(v => CapacityAt(v) >= header + audio, 32);
         int count = s.Series && header + audio > max && max > 28
             ? (header + audio + max - 29) / (max - 28) : 1;
         return new(mode, version, CapacityAt(version), audio, header, samples, count,
@@ -95,7 +87,7 @@ internal sealed record Plan(int Mode, int Version, int Capacity, int Audio, int 
 internal sealed record Preview(Settings Options, Plan Plan, short[] Original, short[] Restored, byte[] Data);
 internal sealed record Symbol(byte[] Payload, byte[] Png)
 {
-    // Keep only compressed pages for a long series of 2960 × 2960 images.
+    // Keep only compressed pages for a long series of images.
     WeakReference<BitmapSource>? cached;
     public BitmapSource Image
     {
@@ -124,9 +116,6 @@ internal static class Core
     }
 
     [DllImport(Lib)] internal static extern int vq_capacity(int c, int v, int e);
-    [DllImport(Lib)] internal static extern int vq_hex_capacity_ecc(int version, int depth, int level);
-    [DllImport(Lib)] static extern int vq_hex_symbol_ecc(byte[] data, int length, int version, int depth, int level, [Out] byte[] output, int size);
-    [DllImport(Lib)] static extern int vq_hex_scan(byte[] rgba, int side, int stride, [Out] byte[] output, int size);
     [DllImport(Lib)] internal static extern int vq_header([MarshalAs(UnmanagedType.LPUTF8Str)] string title, uint stamp);
     [DllImport(Lib)] internal static extern int vq_opus_header([MarshalAs(UnmanagedType.LPUTF8Str)] string title, uint stamp);
     [DllImport(Lib)] internal static extern int vq_audio_bytes(int mode, int samples);
@@ -187,35 +176,17 @@ internal static class Core
         return Audio.Upsample(pcm);
     }
 
-    public static (string Extension, byte[] Data) Extract(string path)
-    {
-        using var buffer = File.OpenRead(path);
-        if (buffer.Length > 40000000) throw new InvalidDataException("PNG");
-        var frame = new PngBitmapDecoder(buffer, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnDemand).Frames[0];
-        int side = frame.PixelWidth;
-        if (side != frame.PixelHeight || side is < 464 or > 2960 || (side - 400) % 64 != 0)
-            throw new InvalidDataException("HexMatrix PNG");
-        var image = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
-        var pixels = new byte[side * side * 4];
-        image.CopyPixels(pixels, side * 4, 0);
-        SwapRedBlue(pixels);
-        var bytes = new byte[44456 + 8];
-        int n = vq_hex_scan(pixels, side, side * 4, bytes, bytes.Length);
-        if (n < 8) throw new InvalidDataException("HexMatrix • CRC");
-        return (System.Text.Encoding.ASCII.GetString(bytes, 4, 4).TrimEnd('\0'), bytes[8..n]);
-    }
-
-    static Symbol CheckedPng(byte[] bgra, int side, byte[] expected, bool hex = false)
+    static Symbol CheckedPng(byte[] bgra, int side, byte[] expected)
     {
         var bitmap = BitmapSource.Create(side, side, 96, 96, PixelFormats.Bgra32, null, bgra, side * 4);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var buffer = new MemoryStream();
         encoder.Save(buffer);
-        return ReadPng(buffer.ToArray(), side, expected, hex);
+        return ReadPng(buffer.ToArray(), side, expected);
     }
 
-    static Symbol ReadPng(byte[] png, int side, byte[] expected, bool hex)
+    static Symbol ReadPng(byte[] png, int side, byte[] expected)
     {
         using var buffer = new MemoryStream(png, false);
         var decoder = new PngBitmapDecoder(buffer, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
@@ -226,20 +197,18 @@ internal static class Core
         var pixels = new byte[side * side * 4];
         image.CopyPixels(pixels, side * 4, 0);
         SwapRedBlue(pixels);
-        int prefix = hex ? 8 : 0;
-        byte[] result = new byte[expected.Length + prefix];
-        if (vq_scan_document(pixels, side, side, side * 4, result, result.Length) != result.Length ||
-            (hex && !result.AsSpan().StartsWith("HMX1"u8) && !result.AsSpan().StartsWith("HMX2"u8)) ||
-            !result.AsSpan(prefix).SequenceEqual(expected)) throw new InvalidDataException("PNG • CRC");
+        byte[] result = new byte[expected.Length];
+        if (vq_scan_document(pixels, side, side, side * 4, result, result.Length) != expected.Length ||
+            !result.AsSpan().SequenceEqual(expected)) throw new InvalidDataException("PNG • JAB Code • CRC");
         return new(expected, png);
     }
 
     public static Symbol[] Create(Preview preview, ulong id, Func<int, byte[]>? saved = null)
     {
         var (s, p, _, _, data) = preview;
-        if (!p.Fits) throw new InvalidDataException("Capacity");
+        if (!p.Fits) throw new InvalidDataException("JAB • Capacity");
         Symbol[] output = new Symbol[p.Parts];
-        int side = (p.Cells + 8) * (s.HexMatrix ? 16 : 8);
+        int side = (p.Cells + 8) * 8;
         for (int i = 0; i < p.Parts; ++i)
         {
             byte[] part = data;
@@ -250,15 +219,14 @@ internal static class Core
                 if (n <= 0) throw new InvalidDataException("VQS");
                 Array.Resize(ref part, n);
             }
-            if (saved != null) output[i] = ReadPng(saved(i), side, part, s.HexMatrix);
+            if (saved != null) output[i] = ReadPng(saved(i), side, part);
             else
             {
                 byte[] pixels = new byte[side * side * 4];
-                int actual = s.HexMatrix ? vq_hex_symbol_ecc(part, part.Length, p.Version, s.Depth, s.HexEcc, pixels, pixels.Length)
-                    : vq_symbol(part, part.Length, s.Colors, p.Version, s.Ecc, 8, pixels, pixels.Length);
-                if (actual != side) throw new InvalidDataException(s.HexMatrix ? "HexMatrix" : "JAB Code");
+                if (vq_symbol(part, part.Length, s.Colors, p.Version, s.Ecc, 8, pixels, pixels.Length) != side)
+                    throw new InvalidDataException("JAB Code");
                 SwapRedBlue(pixels);
-                output[i] = CheckedPng(pixels, side, part, s.HexMatrix);
+                output[i] = CheckedPng(pixels, side, part);
             }
         }
         return output;

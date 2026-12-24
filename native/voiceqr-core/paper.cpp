@@ -84,7 +84,7 @@ bool corners(jab_bitmap *im, jab_point *q) {
     for (int x = 0; x < w; x++) {
       const auto *p = im->pixel + 4 * (y * w + x);
       int spread = std::max({p[0], p[1], p[2]}) - std::min({p[0], p[1], p[2]});
-      if (spread < 108)
+      if (spread < 88)
         continue;
       left = std::min(left, x);
       right = x;
@@ -197,16 +197,25 @@ jab_data *paperCode(jab_bitmap *im) {
   free(pt);
   if (!m)
     return nullptr;
-  // Midtone removal for the saturated RGB/CMY palette after print or JPEG.
-  for (int i = 0; i < side * side * 4; i++)
-    m->pixel[i] = m->pixel[i] >= 128 ? 255 : 0;
-  jab_decoded_symbol sym{};
-  sym.side_size = {side, side};
-  jab_data *data = decodeMaster(m, &sym) == JAB_SUCCESS && sym.data
-                       ? decodeData(sym.data)
-                       : nullptr;
-  free(sym.palette);
-  free(sym.data);
+  // The multilevel palettes need the measured RGB samples. Retry with
+  // saturated channels only for older, low-color printed symbols.
+  auto decode = [&](bool &legacy) -> jab_data * {
+    jab_decoded_symbol sym{};
+    sym.side_size = {side, side};
+    bool ok = decodeMaster(m, &sym) == JAB_SUCCESS;
+    legacy = sym.metadata.Nc <= 2;
+    auto *result = ok && sym.data ? decodeData(sym.data) : nullptr;
+    free(sym.palette);
+    free(sym.data);
+    return result;
+  };
+  bool legacy = false;
+  jab_data *data = decode(legacy);
+  if (!data && legacy) {
+    for (int i = 0; i < side * side * 4; i++)
+      m->pixel[i] = m->pixel[i] >= 128 ? 255 : 0;
+    data = decode(legacy);
+  }
   free(m);
   return data;
 }

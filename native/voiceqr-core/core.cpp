@@ -26,7 +26,8 @@ template <class T> static Owned<T> alloc(int bytes) {
   return Owned<T>((T *)calloc(1, sizeof(T) + bytes), free);
 }
 extern "C" int vq_capacity(int c, int v, int e) {
-  if ((c != 4 && c != 8 && c != 16 && c != 32 && c != 64) || v < 1 || v > 32 ||
+  if ((c != 4 && c != 8 && c != 16 && c != 32 && c != 64 &&
+       c != 128 && c != 256) || v < 1 || v > 32 ||
       e < 1 || e > 10)
     return 0;
   return jabByteCapacity(c, v, e);
@@ -429,7 +430,7 @@ static uint32_t fileChecksum(const byte *p, int n) {
 }
 extern "C" int vq_split(const byte *data, int n, uint64_t id, int index,
                         int size, byte *out, int cap) {
-  if (!out || !id || size <= 28 || size > VQ_HEX_LIMIT || size > cap ||
+  if (!out || !id || size <= 28 || size > VQ_SYMBOL_LIMIT || size > cap ||
       vq_inspect(data, n, nullptr) < 0)
     return VQ_SIZE;
   int chunk = size - 28, count = (n + chunk - 1) / chunk;
@@ -455,7 +456,7 @@ extern "C" int vq_piece(const byte *p, int n, VQPiece *piece) {
     return VQ_FORMAT;
   if (p[3] != 1)
     return VQ_VERSION;
-  if (n <= 28 || n > VQ_HEX_LIMIT || p[12] >= p[13] || p[13] < 2 ||
+  if (n <= 28 || n > VQ_SYMBOL_LIMIT || p[12] >= p[13] || p[13] < 2 ||
       p[13] > VQ_MAX_PARTS || read32(p + 16) > VQ_OPUS_LIMIT ||
       read32(p + 16) < 19 || n != 28 + p[14] + 256 * p[15] ||
       read32(p + 24) != checksum(p, n, 24))

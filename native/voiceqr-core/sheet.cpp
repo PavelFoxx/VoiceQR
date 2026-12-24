@@ -15,11 +15,6 @@ extern "C" int vq_sheet_layout(int count, int *columns, int *pitch) {
 }
 extern "C" int vq_scan_document(const uint8_t *src, int w, int h, int stride,
                                 uint8_t *out, int cap) {
-  if (w == h) {
-    int n = vq_hex_scan(src, w, stride, out, cap);
-    if (n != 0)
-      return n;
-  }
   if (!src || !out || w < 60 || h < 60 || w > 4096 || h > 4096 ||
       w * h > 8000000 || stride < 4 * w || stride > 32768)
     return VQ_SMALL;
@@ -48,7 +43,7 @@ extern "C" int vq_scan_document(const uint8_t *src, int w, int h, int stride,
       for (int i = 0; i < total; i++) {
         const auto *tile =
             src + (i / columns) * width * stride + (i % columns) * width * 4;
-        uint8_t bytes[8207];
+        uint8_t bytes[VQ_SYMBOL_LIMIT];
         int n = vq_scan(tile, width, width, stride, bytes, sizeof(bytes));
         VQPiece piece{};
         if (n <= 0 || vq_piece(bytes, n, &piece) < 0 || piece.index != i ||

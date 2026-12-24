@@ -7,8 +7,8 @@ enum {
   VQ_LIMIT = 262144,
   VQ_AMR_LIMIT = 560000, // 10 minutes at 7400 bit/s plus lookahead and metadata
   VQ_OPUS_LIMIT = 2500000,
-  VQ_HEX_LIMIT = 44456,
   VQ_SAMPLES = 4800000,
+  VQ_SYMBOL_LIMIT = 12589, // V32, 256 colors, ECC 1, two Byte shifts
   VQ_MAX_PARTS = 128,
   VQ_PART_HEADER = 28
 };
@@ -22,9 +22,7 @@ enum {
   VQ_VERSION = -7,
   VQ_CODEC = -8,
   VQ_CORRUPT = -9,
-  VQ_PIECE = -10,
-  VQ_HEX_SMALL = -15,
-  VQ_HEX_BLUR = -16
+  VQ_PIECE = -10
 };
 typedef struct {
   int mode, samples, header, bytes;
@@ -38,18 +36,6 @@ typedef struct {
 // Sizes and positive returns in bytes, except PCM (samples), symbol (width in
 // pixels).
 int vq_capacity(int colors, int version, int ecc);
-int vq_hex_capacity(int version, int depth);
-int vq_hex_capacity_ecc(int version, int depth, int level);
-int vq_hex_symbol_ecc(const uint8_t *src, int n, int version, int depth,
-                      int level, uint8_t *rgba, int capacity);
-int vq_hex_symbol(const uint8_t *src, int n, int version, int depth,
-                  uint8_t *rgba, int capacity);
-// Returns "HMX1"/"HMX2" + 4-byte extension + file bytes, or zero for other images.
-int vq_hex_scan(const uint8_t *rgba, int side, int stride, uint8_t *out, int capacity);
-#ifdef __ANDROID__
-int vq_hex_camera(const uint8_t *rgba, int w, int h, int stride, uint8_t *out,
-                  int capacity, int live);
-#endif
 int vq_symbol(const uint8_t *src, int n, int colors, int version, int ecc,
               int scale, uint8_t *rgba, int capacity);
 int vq_scan(const uint8_t *rgba, int w, int h, int stride, uint8_t *out,

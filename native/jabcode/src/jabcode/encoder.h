@@ -33,6 +33,36 @@ static const jab_byte jab_default_palette[] = {0, 	0, 		0, 		//0: black
 static const jab_int32 master_palette_placement_index[4][8] = {{0, 3, 5, 6, 1, 2, 4, 7}, {0, 6, 5, 3, 1, 2, 4, 7},
 															   {6, 0, 5, 3, 1, 2, 4, 7}, {3, 0, 5, 6, 1, 2, 4, 7}};
 
+// VoiceQR primary symbols. Metadata always uses the RGB cube corners,
+// even when data cells carry several bits per channel.
+static inline int jabLevels(int colors, int channel)
+{
+    if (channel == 0) return colors >= 128 ? 8 : 4;
+    if (channel == 1) return colors == 256 ? 8 : colors >= 32 ? 4 : 2;
+    return colors >= 64 ? 4 : 2;
+}
+
+static inline int jabCorner(int colors, int rgb)
+{
+    if (colors <= 8) return rgb % colors;
+    int g = jabLevels(colors, 1), b = jabLevels(colors, 2);
+    return ((rgb & 4) ? colors - g*b : 0) +
+           ((rgb & 2) ? (g-1)*b : 0) + ((rgb & 1) ? b-1 : 0);
+}
+
+// A dense palette stores a 4x4x4 subset at most. The first two samples
+// are in the finder, followed by white and the remaining RGB entries.
+static inline int jabPaletteSlot(int colors, int corner, int i)
+{
+    if (colors <= 8) return master_palette_placement_index[corner][i] % colors;
+    int count = MIN(colors, 64);
+    int finder = jabCorner(count, corner == 0 || corner == 3 ? 3 : 6);
+    if (i < 2) return (corner < 2) == (i == 0) ? 0 : finder;
+    if (i == 2) return count - 1;
+    int value = i - 2;
+    return value < finder ? value : value + 1;
+}
+
 /**
  * @brief Color palette placement index in slave symbol
 */

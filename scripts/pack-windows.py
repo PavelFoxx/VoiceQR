@@ -55,7 +55,7 @@ with zipfile.ZipFile(dist, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
     legal = prefix + "Licenses/"
     z.write("native/codec2/COPYING", legal + "Codec2-LGPL.txt")
     z.write("native/jabcode/LICENSE", legal + "JAB-MIT.txt")
-    for name in ("Codec2-ThirdParty", "OpenCORE-AMR", "Opus", "Opusfile", "Ogg", "HexMatrix-Nayuki"):
+    for name in ("Codec2-ThirdParty", "OpenCORE-AMR", "Opus", "Opusfile", "Ogg"):
         z.write("docs/licenses/" + name + ".txt", legal + name + ".txt")
     z.write("docs/DEPENDENCIES.md", legal + "Dependencies.md")
     z.write(next(win.glob("llvm-mingw-*/LICENSE.TXT"), Path(".work/llvm/LICENSE.TXT")), legal + "LLVM.txt")

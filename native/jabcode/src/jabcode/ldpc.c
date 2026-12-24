@@ -69,8 +69,10 @@ jab_int32 *createMatrixA(jab_int32 wc, jab_int32 wr, jab_int32 capacity)
         for (jab_int32 j=0;j<capacity;j++)
         {
             jab_int32 pos = (jab_int32)( (jab_float)lcg64_temper() / (jab_float)UINT32_MAX * (capacity - j) );
-            for (jab_int32 k=0;k<capacity/wr;k++)
-                matrixA[(off_index+k)*offset+j/32] |= ((matrixA[(permutation[pos]/32+k*offset)] >> (31-permutation[pos]%32)) & 1) << (31-j%32);
+            // The first group has one set bit per column, in row column/wr.
+            if (pos >= capacity-j) pos = capacity-j-1;
+            int dest = off_index + permutation[pos]/wr;
+            matrixA[dest*offset+j/32] |= 1u << (31-j%32);
             jab_int32  tmp = permutation[capacity - 1 -j];
             permutation[capacity - 1 - j] = permutation[pos];
             permutation[pos] = tmp;
@@ -314,6 +316,7 @@ jab_int32 *createMetadataMatrixA(jab_int32 wc, jab_int32 capacity)
         for (jab_int32 j=0; j< nb_once; j++)
         {
             jab_int32 pos = (jab_int32)( (jab_float)lcg64_temper() / (jab_float)UINT32_MAX * (capacity-j) );
+            if (pos >= capacity-j) pos = capacity-j-1;
             matrixA[i*offset+permutation[pos]/32] |= 1 << (31-permutation[pos]%32);
             jab_int32  tmp = permutation[capacity - 1 -j];
             permutation[capacity - 1 -j] = permutation[pos];
@@ -642,6 +645,105 @@ jab_int32 decodeMessage(jab_byte* data, jab_int32* matrix, jab_int32 length, jab
     return 1;
 }
 
+// Keep only the occupied columns of each check. The same two layouts
+// recur throughout a symbol and on subsequent frames of the same video.
+enum { BLOCK_LIMIT = 4096, MAX_WC = 8 };
+typedef struct {
+    int length, wc, wr, rank;
+    jab_uint16 cols[BLOCK_LIMIT * MAX_WC];
+} PayloadChecks;
+
+static const PayloadChecks *payloadChecks(int length, int wc, int wr, int last)
+{
+    static _Thread_local PayloadChecks cache[2];
+    PayloadChecks *checks = &cache[last];
+    if (length <= 0 || length > BLOCK_LIMIT || wc < 3 || wc > MAX_WC ||
+        wr <= wc || wr > 11 || length % wr) return NULL;
+    if (checks->length == length && checks->wc == wc && checks->wr == wr)
+        return checks;
+    int *matrix = createMatrixA(wc, wr, length);
+    int rank = 0;
+    if (!matrix || GaussJordan(matrix, wc, wr, length, &rank, 0) ||
+        rank <= 0 || rank > length/wr*wc) {
+        free(matrix);
+        return NULL;
+    }
+    checks->length = 0;
+    int stride = (length+31)/32;
+    for (int r = 0; r < rank; ++r) {
+        int count = 0;
+        for (int i = 0; i < stride; ++i) {
+            unsigned word = (unsigned)matrix[r*stride+i];
+            while (word) {
+                int bit = __builtin_clz(word);
+                if (count >= wr || 32*i+bit >= length) {
+                    free(matrix);
+                    return NULL;
+                }
+                checks->cols[r*wr+count++] = 32*i+bit;
+                word ^= 1u << (31-bit);
+            }
+        }
+        if (count != wr) {
+            free(matrix);
+            return NULL;
+        }
+    }
+    free(matrix);
+    checks->wc = wc;
+    checks->wr = wr;
+    checks->rank = rank;
+    checks->length = length;
+    return checks;
+}
+
+static int correctPayload(jab_byte *bits, const PayloadChecks *checks)
+{
+    jab_byte votes[BLOCK_LIMIT], previous[BLOCK_LIMIT] = {0};
+    for (int iter = 0; iter <= 25; ++iter) {
+        memset(votes, 0, checks->length);
+        int bad = 0;
+        const jab_uint16 *row = checks->cols;
+        for (int r = 0; r < checks->rank; ++r, row += checks->wr) {
+            int parity = 0;
+            for (int k = 0; k < checks->wr; ++k) parity ^= bits[row[k]];
+            if (parity) {
+                ++bad;
+                for (int k = 0; k < checks->wr; ++k) ++votes[row[k]];
+            }
+        }
+        if (!bad) return 1;
+        if (iter == 25) return 0;
+        int best = 0;
+        for (int i = 0; i < checks->length; ++i)
+            if (!previous[i] && votes[i] > best) best = votes[i];
+        if (!best) return 0;
+        for (int i = 0; i < checks->length; ++i) {
+            previous[i] = !previous[i] && votes[i] == best;
+            bits[i] ^= previous[i];
+        }
+    }
+    return 0;
+}
+
+static int decodePayload(jab_byte *data, int gross, int wc, int wr)
+{
+    // Match encodeLDPC's partitioning, including a longer final block.
+    int block = gross/(gross/2700+1)/wr*wr;
+    if (block <= 0) return 0;
+    int written = 0;
+    for (int at = 0; at < gross;) {
+        int length = gross-at < 2*block ? gross-at : block;
+        const PayloadChecks *checks = payloadChecks(length, wc, wr, length != block);
+        if (!checks || !correctPayload(data+at, checks)) return 0;
+        int payload = length/wr*(wr-wc);
+        memmove(data+written, data+at+checks->rank, payload);
+        written += payload;
+        at += length;
+    }
+    return written;
+}
+
 /**
  * @brief LDPC decoding to perform hard decision
  * @param data the encoded data
@@ -652,198 +754,36 @@ jab_int32 decodeMessage(jab_byte* data, jab_int32* matrix, jab_int32 length, jab
 */
 jab_int32 decodeLDPChd(jab_byte* data, jab_int32 length, jab_int32 wc, jab_int32 wr)
 {
-    jab_int32 matrix_rank=0;
-    jab_int32 max_iter=25;
-    jab_int32 Pn, Pg, decoded_data_len = 0;
-    if(wr > 3)
-    {
-        Pg = wr * (length / wr);
-        Pn = Pg * (wr - wc) / wr;                //number of source symbols
-    }
-    else
-    {
-        Pg=length;
-        Pn=length/2;
-        wc=2;
-        if(Pn>36)
-            wc=3;
-    }
-    decoded_data_len=Pn;
-
-    //in order to speed up the ldpc encoding, sub blocks are established
-    jab_int32 nb_sub_blocks=0;
-    for(jab_int32 i=1;i<10000;i++)
-    {
-        if(Pg / i < 2700)
-        {
-            nb_sub_blocks=i;
-            break;
-        }
-    }
-    jab_int32 Pg_sub_block=0;
-    jab_int32 Pn_sub_block=0;
-    if(wr > 3)
-    {
-        Pg_sub_block=((Pg / nb_sub_blocks) / wr) * wr;
-        Pn_sub_block=Pg_sub_block * (wr-wc) / wr;
-    }
-    else
-    {
-        Pg_sub_block=Pg;
-        Pn_sub_block=Pn;
-    }
-    jab_int32 decoding_iterations=nb_sub_blocks=Pg / Pg_sub_block;//nb_sub_blocks;
-    if(Pn_sub_block * nb_sub_blocks < Pn)
-        decoding_iterations--;
-
-    //parity check matrix
-    jab_int32* matrixA;
-    if(wr > 0)
-        matrixA = createMatrixA(wc, wr,Pg_sub_block);
-    else
-        matrixA = createMetadataMatrixA(wc, Pg_sub_block);
-    if(matrixA == NULL)
-    {
-        reportError("LDPC matrix could not be created in decoder.");
+    if (!data || length <= 0) return 0;
+    if (wr > 3) return decodePayload(data, length/wr*wr, wc, wr);
+    // Metadata uses one short block with its own matrix construction.
+    if (length < 2 || length > 128 || length % 2) return 0;
+    wc = length/2 > 36 ? 3 : 2;
+    int rank = 0;
+    int *matrix = createMetadataMatrixA(wc, length);
+    if (!matrix || GaussJordan(matrix, wc, 0, length, &rank, 0) ||
+        rank <= 0 || rank > length/2) {
+        free(matrix);
         return 0;
     }
-    jab_boolean encode=0;
-    if(GaussJordan(matrixA, wc, wr, Pg_sub_block, &matrix_rank,encode))
-    {
-        reportError("Gauss Jordan Elimination in LDPC encoder failed.");
-        free(matrixA);
-        return 0;
+    int stride = (length+31)/32;
+    int valid = 0;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        valid = 1;
+        for (int i = 0; i < rank; ++i) {
+            int parity = 0;
+            for (int j = 0; j < length; ++j)
+                parity ^= (matrix[i*stride+j/32] >> (31-j%32)) & data[j];
+            if (parity) { valid = 0; break; }
+        }
+        if (valid || attempt) break;
+        jab_boolean corrected = 0;
+        if (!decodeMessage(data, matrix, length, rank, 25, &corrected, 0)) break;
     }
-
-    jab_int32 old_Pg_sub=Pg_sub_block;
-    jab_int32 old_Pn_sub=Pn_sub_block;
-    for (jab_int32 iter = 0; iter < nb_sub_blocks; iter++)
-    {
-        if(decoding_iterations != nb_sub_blocks && iter == decoding_iterations)
-        {
-            matrix_rank=0;
-            Pg_sub_block=Pg - decoding_iterations * Pg_sub_block;
-            Pn_sub_block=Pg_sub_block * (wr-wc) / wr;
-            jab_int32* matrixA1 = createMatrixA(wc, wr, Pg_sub_block);
-            if(matrixA1 == NULL)
-            {
-                reportError("LDPC matrix could not be created in decoder.");
-                return 0;
-            }
-            jab_boolean encode=0;
-            if(GaussJordan(matrixA1, wc, wr, Pg_sub_block, &matrix_rank,encode))
-            {
-                reportError("Gauss Jordan Elimination in LDPC encoder failed.");
-                free(matrixA1);
-                return 0;
-            }
-            //ldpc decoding
-            //first check syndrom
-            jab_boolean is_correct=1;
-            jab_int32 offset=ceil(Pg_sub_block/(jab_float)32);
-            for (jab_int32 i=0;i< matrix_rank; i++)
-            {
-                jab_int32 temp=0;
-                for (jab_int32 j=0;j<Pg_sub_block;j++)
-                    temp ^= (((matrixA1[i*offset+j/32] >> (31-j%32)) & 1) & ((data[iter*old_Pg_sub+j] >> 0) & 1)) << 0; //
-                if (temp)
-                {
-                    is_correct=(jab_boolean) 0;//message not correct
-                    break;
-                }
-            }
-
-            if(is_correct==0)
-            {
-                jab_int32 start_pos=iter*old_Pg_sub;
-                jab_int32 success=decodeMessage(data, matrixA1, Pg_sub_block, matrix_rank, max_iter, &is_correct,start_pos);
-                if(success == 0)
-                {
-                    reportError("LDPC decoder error.");
-                    free(matrixA1);
-                    return 0;
-                }
-            }
-            if(is_correct==0)
-            {
-                jab_boolean is_correct=1;
-                for (jab_int32 i=0;i< matrix_rank; i++)
-                {
-                    jab_int32 temp=0;
-                    for (jab_int32 j=0;j<Pg_sub_block;j++)
-                        temp ^= (((matrixA1[i*offset+j/32] >> (31-j%32)) & 1) & ((data[iter*old_Pg_sub+j] >> 0) & 1)) << 0;
-                    if (temp)
-                    {
-                        is_correct=(jab_boolean) 0;//message not correct
-                        break;
-                    }
-                }
-                if(is_correct==0)
-                {
-                    reportError("Too many errors in message. LDPC decoding failed.");
-                    free(matrixA1);
-                    return 0;
-                }
-            }
-            free(matrixA1);
-        }
-        else
-        {
-            //ldpc decoding
-            //first check syndrom
-            jab_boolean is_correct=1;
-            jab_int32 offset=ceil(Pg_sub_block/(jab_float)32);
-            for (jab_int32 i=0;i< matrix_rank; i++)
-            {
-                jab_int32 temp=0;
-                for (jab_int32 j=0;j<Pg_sub_block;j++)
-                    temp ^= (((matrixA[i*offset+j/32] >> (31-j%32)) & 1) & ((data[iter*old_Pg_sub+j] >> 0) & 1)) << 0;
-                if (temp)
-                {
-                    is_correct=(jab_boolean) 0;//message not correct
-                    break;
-                }
-            }
-
-            if(is_correct==0)
-            {
-                jab_int32 start_pos=iter*old_Pg_sub;
-                jab_int32 success=decodeMessage(data, matrixA, Pg_sub_block, matrix_rank, max_iter, &is_correct, start_pos);
-                if(success == 0)
-                {
-                    reportError("LDPC decoder error.");
-                    free(matrixA);
-                    return 0;
-                }
-                is_correct=1;
-                for (jab_int32 i=0;i< matrix_rank; i++)
-                {
-                    jab_int32 temp=0;
-                    for (jab_int32 j=0;j<Pg_sub_block;j++)
-                        temp ^= (((matrixA[i*offset+j/32] >> (31-j%32)) & 1) & ((data[iter*old_Pg_sub+j] >> 0) & 1)) << 0;
-                    if (temp)
-                    {
-                        is_correct=(jab_boolean)0;//message not correct
-                        break;
-                    }
-                }
-                if(is_correct==0)
-                {
-                    reportError("Too many errors in message. LDPC decoding failed.");
-                    free(matrixA);
-                    return 0;
-                }
-            }
-        }
-        jab_int32 loop=0;
-        for (jab_int32 i=iter*old_Pg_sub;i < iter * old_Pg_sub + Pn_sub_block; i++)
-        {
-            data[iter*old_Pn_sub+loop]=data[i+ matrix_rank];
-            loop++;
-        }
-    }
-    free(matrixA);
-    return decoded_data_len;
+    free(matrix);
+    if (!valid) return 0;
+    memmove(data, data+rank, length/2);
+    return length/2;
 }
 
 /**

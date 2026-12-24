@@ -14,6 +14,9 @@
 #ifndef JABCODE_DECODER_H
 #define JABCODE_DECODER_H
 
+jab_byte jabDenseHeader(const jab_bitmap *matrix, const jab_decoded_symbol *symbol, int x, int y);
+jab_data *jabDenseData(const jab_bitmap *matrix, const jab_decoded_symbol *symbol, const jab_byte *map);
+
 #define DECODE_METADATA_FAILED -1
 #define FATAL_ERROR -2	//e.g. out of memory
 

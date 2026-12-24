@@ -29,8 +29,7 @@ static Bytes from(JNIEnv *env, jbyteArray a) {
   env->GetByteArrayRegion(a, 0, n, (jbyte *)data.data());
   return data;
 }
-static jbyteArray scanImage(JNIEnv *env, jobject image, bool camera,
-                            bool live) {
+API(scan)(JNIEnv *env, jobject, jobject image) {
   AndroidBitmapInfo info{};
   void *pixels = nullptr;
   if (!image || AndroidBitmap_getInfo(env, image, &info) ||
@@ -38,31 +37,10 @@ static jbyteArray scanImage(JNIEnv *env, jobject image, bool camera,
       AndroidBitmap_lockPixels(env, image, &pixels))
     return error(env, VQ_FORMAT);
   Bytes bytes(VQ_LIMIT);
-  const auto *rgba = static_cast<const uint8_t *>(pixels);
-  int n = 0;
-  if (!camera && info.width == info.height)
-    n = vq_hex_scan(rgba, info.width, info.stride, bytes.data(), bytes.size());
-  if (n == 0 || n == VQ_CORRUPT) {
-    int captured = vq_hex_camera(rgba, info.width, info.height, info.stride,
-                                 bytes.data(), bytes.size(), live);
-    if (n == 0 || captured > 0)
-      n = captured;
-  }
-  // A full-resolution still is exclusively for HexMatrix. Keep JAB's
-  // existing image limit and detector for preview frames and imported PNGs.
-  if (n == 0)
-    n = camera && !live
-            ? VQ_MISSING
-            : vq_scan_document(rgba, info.width, info.height, info.stride,
-                               bytes.data(), bytes.size());
+  int n = vq_scan_document((const uint8_t *)pixels, info.width, info.height,
+                           info.stride, bytes.data(), bytes.size());
   AndroidBitmap_unlockPixels(env, image);
   return result(env, bytes.data(), n);
-}
-API(scan)(JNIEnv *env, jobject, jobject image) {
-  return scanImage(env, image, false, false);
-}
-API(scanCamera)(JNIEnv *env, jobject, jobject image, jboolean live) {
-  return scanImage(env, image, true, live);
 }
 API(info)(JNIEnv *env, jobject, jbyteArray a, jlongArray details) {
   auto d = from(env, a);

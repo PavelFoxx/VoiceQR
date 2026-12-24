@@ -157,8 +157,8 @@ struct Symbol {
       ctx.draw(stored, in: CGRect(x: 0, y: 0, width: width, height: width))
       return true
     }
-    var result = [UInt8](repeating: 0, count: 8207)
-    let n = vq_scan(px, w, w, w * 4, &result, 8207)
+    var result = [UInt8](repeating: 0, count: Int(VQ_SYMBOL_LIMIT))
+    let n = vq_scan(px, w, w, w * 4, &result, Int32(VQ_SYMBOL_LIMIT))
     guard verified, n > 0 else { throw err }
     packet = Array(result.prefix(Int(n)))
     cg = stored

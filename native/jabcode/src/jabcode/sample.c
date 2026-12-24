@@ -72,24 +72,37 @@ jab_bitmap* sampleSymbol(jab_bitmap* bitmap, jab_perspective_transform* pt, jab_
 				else if(mapped_y ==  bitmap->height) mapped_y = bitmap->height - 1;
 				else {free(matrix);return NULL;}
 			}
-			for(jab_int32 c=0; c<matrix->channel_count; c++)
-			{
-				//get the average of pixel values in 3x3 neighborhood as the sampled value
-				jab_float sum = 0;
-				for(jab_int32 dx=-1; dx<=1; dx++)
-				{
-					for(jab_int32 dy=-1; dy<=1; dy++)
-					{
-						jab_int32 px = mapped_x + dx;
-						jab_int32 py = mapped_y + dy;
-						if(px < 0 || px > bitmap->width - 1)  px = mapped_x;
-						if(py < 0 || py > bitmap->height - 1) py = mapped_y;
-						sum += bitmap->pixel[py*bmp_bytes_per_row + px*bmp_bytes_per_pixel + c];
-					}
-				}
-				jab_byte ave = (jab_byte)(sum / 9.0f + 0.5f);
-				matrix->pixel[i*mtx_bytes_per_row + j*mtx_bytes_per_pixel + c] = ave;
-				//matrix->pixel[i*mtx_bytes_per_row + j*mtx_bytes_per_pixel + c] = bitmap->pixel[mapped_y*bmp_bytes_per_row + mapped_x*bmp_bytes_per_pixel + c];
+            // Stay inside the cell on phone frames. For narrow modules
+            // use subpixel sampling; for wider ones smooth the center.
+            int k = j+1 < side_size.x ? j+1 : (j ? j-1 : j);
+            float dx = points[k].x - points[j].x;
+            float dy = points[k].y - points[j].y;
+            jab_byte *out = matrix->pixel + i*mtx_bytes_per_row + j*mtx_bytes_per_pixel;
+            if (dx*dx + dy*dy < 36.0f) {
+                float u = MAX(0.0f, MIN(bitmap->width-1.0f, points[j].x-0.5f));
+                float v = MAX(0.0f, MIN(bitmap->height-1.0f, points[j].y-0.5f));
+                int x = (int)u, y = (int)v;
+                const jab_byte *p = bitmap->pixel + y*bmp_bytes_per_row + x*bmp_bytes_per_pixel;
+                int right = x+1 < bitmap->width ? bmp_bytes_per_pixel : 0;
+                int down = y+1 < bitmap->height ? bmp_bytes_per_row : 0;
+                u -= x;
+                v -= y;
+                for (int c = 0; c < matrix->channel_count; ++c) {
+                    float top = p[c] + u*(p[right+c]-p[c]);
+                    float bottom = p[down+c] + u*(p[down+right+c]-p[down+c]);
+                    out[c] = (jab_byte)(top + v*(bottom-top) + .5f);
+                }
+                continue;
+            }
+            int left = mapped_x > 0 ? -bmp_bytes_per_pixel : 0;
+            int right = mapped_x+1 < bitmap->width ? bmp_bytes_per_pixel : 0;
+            int top = mapped_y > 0 ? -bmp_bytes_per_row : 0;
+            int bottom = mapped_y+1 < bitmap->height ? bmp_bytes_per_row : 0;
+            for (int c = 0; c < matrix->channel_count; ++c) {
+                const jab_byte *p = bitmap->pixel + mapped_y*bmp_bytes_per_row + mapped_x*bmp_bytes_per_pixel + c;
+                int sum = 4*p[0] + 2*(p[top]+p[bottom]+p[left]+p[right])
+                        + p[top+left]+p[top+right]+p[bottom+left]+p[bottom+right];
+                out[c] = (jab_byte)((sum+8)/16);
 #if TEST_MODE
 				test_mode_bitmap->pixel[mapped_y*bmp_bytes_per_row + mapped_x*bmp_bytes_per_pixel + c] = test_mode_color;
 				if(c == 3 && test_mode_color == 0)

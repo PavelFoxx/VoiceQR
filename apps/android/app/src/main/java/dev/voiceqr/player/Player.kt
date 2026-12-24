@@ -20,7 +20,6 @@ enum class Page {
     SCAN,
     PLAY,
     HISTORY,
-    FILE,
 }
 
 data class Saved(
@@ -38,7 +37,6 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false)
     var history by mutableStateOf(listOf<Saved>())
     var note by mutableStateOf<Note?>(null)
-    var attachment by mutableStateOf<HexFile?>(null)
     var peaks by mutableStateOf(emptyList<Float>())
     var position by mutableIntStateOf(0)
     var playing by mutableStateOf(false)
@@ -103,18 +101,11 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
                 )
             -13 -> t("Не удалось открыть или сохранить файл", "Could not open or save the file")
             -14 -> t("Не удалось запустить звук", "Cannot start playback")
-            -15 -> t("HexMatrix в кадре. Поднесите ближе или нажмите «HexMatrix HD»",
-                "HexMatrix detected. Move closer or tap HexMatrix HD")
-            -16 -> t("HexMatrix в кадре. Держите телефон ровно и коснитесь кода для фокусировки",
-                "HexMatrix detected. Hold steady and tap the code to focus")
-            -17 -> t("Не удалось прочитать снимок. Уберите блики и повторите съёмку или откройте PNG",
-                "Could not read the photo. Avoid glare and retry or open the PNG")
-            -18 -> t("Не удалось сделать снимок. Повторите съёмку", "Could not take a photo. Try again")
             1 -> t("WAV сохранён", "WAV saved")
             2 -> t("Сохранено в истории", "Saved in history")
             3 -> t("Откройте следующую часть", "Open the next part")
             4 -> t("Файл сохранён", "File saved")
-            else -> t("Поместите JAB Code или HexMatrix в рамку", "Fit JAB Code or HexMatrix inside the frame")
+            else -> t("Поместите JAB Code в рамку", "Fit JAB Code inside the frame")
         }
 
     fun navigate(next: Page) {
@@ -132,7 +123,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         status = 0
     }
 
-    fun canCapture() = !cameraBusy.get() && !busy
+    fun canCapture() = !busy && !cameraBusy.get()
 
     fun submitFrame(bitmap: Bitmap) {
         if (!cameraBusy.compareAndSet(false, true)) {
@@ -141,33 +132,10 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             try {
-                if (page == Page.SCAN && !busy) process(bitmap, generation, ScanSource.LIVE)
+                if (page == Page.SCAN && !busy) process(bitmap, generation, true)
             } finally {
                 bitmap.recycle()
                 cameraBusy.set(false)
-            }
-        }
-    }
-
-    fun captureHex(takePhoto: suspend () -> ByteArray) {
-        if (page != Page.SCAN || busy) return
-        val key = ++generation
-        busy = true
-        status = 0
-        viewModelScope.launch {
-            try {
-                val jpeg = withTimeout(12000) { takePhoto() }
-                if (key != generation) return@launch
-                val bmp = withContext(Dispatchers.IO) { cameraSquare(jpeg) }
-                try {
-                    if (key == generation) process(bmp, key, ScanSource.PHOTO)
-                } finally {
-                    bmp.recycle()
-                }
-            } catch (e: Exception) {
-                if (key == generation) status = -18
-            } finally {
-                if (key == generation) busy = false
             }
         }
     }
@@ -180,7 +148,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 val bmp = withContext(Dispatchers.IO) { readPicture(app.contentResolver, uri) }
                 try {
-                    process(bmp, key, ScanSource.FILE)
+                    process(bmp, key, false)
                 } finally {
                     bmp.recycle()
                 }
@@ -192,27 +160,11 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun process(bmp: Bitmap, key: Int, source: ScanSource) {
+    private suspend fun process(bmp: Bitmap, key: Int, fromCamera: Boolean) {
         try {
-            val payload = scanner.scan(bmp, source)
+            val payload = scanner.scan(bmp)
             if (key != generation) return
-            val hex = HexFile.parse(payload)
-            val data = hex?.data ?: payload
-            val parsed = try {
-                if (hex == null || hex.extension in setOf("vqs", "vqr", "opus", "ogg") ||
-                    (data.size >= 4 && data.decodeToString(0, 4) == "OggS")) Note(data)
-                else null
-            } catch (e: IllegalArgumentException) {
-                if (hex == null) throw e
-                null
-            }
-            if (parsed == null) {
-                attachment = hex
-                page = Page.FILE
-                status = 0
-                return
-            }
-            val accepted = series.accept(parsed)
+            val accepted = series.accept(Note(payload))
             if (accepted == null) {
                 pieces = "${series.received} / ${series.count}"
                 status = 3
@@ -223,9 +175,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             if (key == generation) {
                 val err = e.message?.toIntOrNull() ?: -5
-                val guidance = setOf(-3, -4, -5, -15, -16)
-                if (source == ScanSource.PHOTO && err in guidance) status = -17
-                else if (source != ScanSource.LIVE || status == 0 || status in guidance || err !in guidance)
+                if (!fromCamera || status in listOf(0, -3, -4, -5) || err !in listOf(-3, -4, -5))
                     status = err
             }
         }

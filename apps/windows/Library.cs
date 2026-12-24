@@ -7,7 +7,7 @@ namespace VoiceQR;
 internal sealed record Note(Guid Id, Settings Options, double Seconds, int Mode, int Parts, double Cm, ulong SeriesId, string Revision)
 {
     [JsonIgnore] public string Title => Options.Title.Length > 0 ? Options.Title : "VoiceQR";
-    [JsonIgnore] public string Detail => $"{DateTimeOffset.FromUnixTimeSeconds(Options.Created).LocalDateTime:g}  ·  {Studio.Clock(Seconds)}  ·  {(Options.HexMatrix ? "HexMatrix" : "JAB")}  ·  {Options.CodecName} {Mode}  ·  {Parts} PNG";
+    [JsonIgnore] public string Detail => $"{DateTimeOffset.FromUnixTimeSeconds(Options.Created).LocalDateTime:g}  ·  {Studio.Clock(Seconds)}  ·  {Options.CodecName} {Mode}  ·  {Parts} PNG";
 }
 
 internal static class Library
@@ -24,8 +24,8 @@ internal static class Library
         var note = JsonSerializer.Deserialize<Note>(File.ReadAllText(index))!;
         if (note.Id != id || !Guid.TryParseExact(note.Revision, "N", out _) ||
             note.Parts is < 1 or > 128 || note.Options.Title.Length > 24 ||
-            note.Options is not { Profile: >= 0 and <= 3, Version: >= 0 and <= 32, Ecc: >= 1 and <= 10,
-            Colors: 4 or 8, Depth: 0 or >= 2 and <= 8, HexVersion: >= 0 and <= 40, HexEcc: >= 0 and <= 2 } ||
+            note.Options is not { Profile: >= 0 and <= 3, Version: >= 0 and <= 32, Ecc: >= 1 and <= 10 } ||
+            !Settings.Palettes.Contains(note.Options.Colors) ||
             !note.Options.Rates.Contains(note.Options.Mode) ||
             note.Cm is < 3 or > 20) throw new InvalidDataException();
         return note;
@@ -57,6 +57,17 @@ internal static class Library
             return File.ReadAllBytes(path);
         }
         var original = Audio.Load(Path.Combine(dir, "original.wav"));
+        // Only load symbols whose dimensions match Studio's JAB raster.
+        // Other saved layouts can still be edited from the original audio.
+        using (var png = File.OpenRead(Path.Combine(dir, Code(0))))
+        {
+            Span<byte> header = stackalloc byte[24];
+            png.ReadExactly(header);
+            int width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[16..]);
+            int height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[20..]);
+            if (width != height || width < 232 || width > 1224 || (width - 200) % 32 != 0)
+                return (original, Core.Prepare(original, note.Options, CancellationToken.None), []);
+        }
         // A saved series may use a higher rate than today's Auto would choose.
         // Reopen with its original rate and keep Auto for subsequent edits.
         var stored = note.Options.Mode == 0 ? note.Options with { Mode = note.Mode } : note.Options;

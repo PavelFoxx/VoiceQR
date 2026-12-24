@@ -12,11 +12,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-enum class ScanSource { FILE, LIVE, PHOTO }
-
 /** A malformed third-party picture should never take the player down with the C detector. */
 class ScanService : Service() {
-    private val worker = HandlerThread("voiceqr-scanner").apply { start() }
+    private val worker = HandlerThread("jab").apply { start() }
     private val incoming =
         Messenger(
             Handler(worker.looper) { request ->
@@ -26,11 +24,7 @@ class ScanService : Service() {
                     val bitmap = requireNotNull(request.data.getParcelable<Bitmap>("bitmap"))
                     val bytes =
                         try {
-                            when (ScanSource.entries[request.arg1]) {
-                                ScanSource.FILE -> Core.scan(bitmap)
-                                ScanSource.LIVE -> Core.scanCamera(bitmap, true)
-                                ScanSource.PHOTO -> Core.scanCamera(bitmap, false)
-                            }
+                            Core.scan(bitmap)
                         } finally {
                             bitmap.recycle()
                         }
@@ -81,7 +75,7 @@ class ScanClient(private val context: Context) : ServiceConnection {
         ready = CompletableDeferred()
     }
 
-    suspend fun scan(bitmap: Bitmap, source: ScanSource = ScanSource.FILE): ByteArray =
+    suspend fun scan(bitmap: Bitmap): ByteArray =
         withContext(Dispatchers.Main.immediate) {
             lock.withLock {
                 withTimeout(20000) {
@@ -99,7 +93,6 @@ class ScanClient(private val context: Context) : ServiceConnection {
                     try {
                         val request =
                             Message.obtain(null, ++serial).apply {
-                                arg1 = source.ordinal
                                 replyTo = response
                                 data = Bundle().apply { putParcelable("bitmap", bitmap) }
                             }
@@ -120,26 +113,6 @@ class ScanClient(private val context: Context) : ServiceConnection {
     }
 }
 
-// Decode only the square visible in the preview. Orientation is resolved by
-// the three finder patterns, so the high-resolution bitmap needs no rotation.
-@Suppress("DEPRECATION")
-fun cameraSquare(jpeg: ByteArray): Bitmap {
-    val decoder = requireNotNull(BitmapRegionDecoder.newInstance(jpeg, 0, jpeg.size, false))
-    try {
-        val side = min(decoder.width, decoder.height)
-        val x = (decoder.width - side) / 2
-        val y = (decoder.height - side) / 2
-        val options = BitmapFactory.Options().apply {
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-            inSampleSize = 1
-            while (side / inSampleSize > 4096) inSampleSize *= 2
-        }
-        return requireNotNull(decoder.decodeRegion(Rect(x, y, x + side, y + side), options))
-    } finally {
-        decoder.recycle()
-    }
-}
-
 fun readPicture(resolver: ContentResolver, uri: Uri): Bitmap {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
@@ -147,10 +120,7 @@ fun readPicture(resolver: ContentResolver, uri: Uri): Bitmap {
     if (opts.outWidth > 32000 || opts.outHeight > 32000) throw IllegalArgumentException("-1")
     opts.inJustDecodeBounds = false
     opts.inPreferredConfig = Bitmap.Config.ARGB_8888
-    // V40 HexMatrix needs all 2960 × 2960 pixels, including the 2 × 2 glyph details.
-    val originalGrid = opts.outWidth == opts.outHeight && opts.outWidth in 464..2960 &&
-        (opts.outWidth - 400) % 64 == 0
-    while (!originalGrid && max(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 2600) {
+    while (max(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 2600) {
         opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
     }
     val raw =
@@ -160,32 +130,39 @@ fun readPicture(resolver: ContentResolver, uri: Uri): Bitmap {
     return raw.copy(Bitmap.Config.ARGB_8888, false).also { raw.recycle() }
 }
 
-// CameraX RGBA_8888 plane 0. Only copy actual pixels, even for padded last rows.
-fun rgbaFrame(frame: ImageProxy): Bitmap {
-    val plane = frame.planes[0]
-    val w = frame.width
-    val h = frame.height
-    val b = plane.buffer.duplicate()
-    val base = b.position()
-    val copy = ByteBuffer.allocateDirect(w * h * 4)
-    require(plane.pixelStride >= 4)
-    for (y in 0 until h) {
-        val offset = base + y * plane.rowStride
-        if (plane.pixelStride == 4) {
-            b.limit(offset + w * 4).position(offset)
-            copy.put(b)
-        } else
-            for (x in 0 until w) {
-                val pixel = offset + x * plane.pixelStride
-                repeat(4) { copy.put(b.get(pixel + it)) }
+// A single analyzer thread owns the scratch buffer. Copy only the central
+// square, skipping any row padding and unused pixels outside the viewfinder.
+class FrameReader {
+    private var scratch = ByteBuffer.allocateDirect(0)
+
+    fun read(frame: ImageProxy): Bitmap {
+        val plane = frame.planes[0]
+        val side = min(frame.width, frame.height)
+        val left = (frame.width - side) / 2
+        val top = (frame.height - side) / 2
+        val b = plane.buffer.duplicate()
+        require(plane.pixelStride >= 4)
+        val base = b.position() + top * plane.rowStride + left * plane.pixelStride
+        val bytes = side * side * 4
+        if (scratch.capacity() < bytes) scratch = ByteBuffer.allocateDirect(bytes)
+        scratch.clear()
+        for (y in 0 until side) {
+            val offset = base + y * plane.rowStride
+            if (plane.pixelStride == 4) {
+                b.limit(offset + side * 4).position(offset)
+                scratch.put(b)
+            } else {
+                for (x in 0 until side) {
+                    val pixel = offset + x * plane.pixelStride
+                    repeat(4) { scratch.put(b.get(pixel + it)) }
+                }
             }
+        }
+        scratch.flip()
+        val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        bmp.copyPixelsFromBuffer(scratch)
+        // The native detector resolves all four orientations from the
+        // finder patterns. No rotated copy of the camera bitmap is needed.
+        return bmp
     }
-    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-    bmp.copyPixelsFromBuffer(copy.apply { rewind() })
-    val side = min(w, h)
-    val rotation = Matrix().apply { postRotate(frame.imageInfo.rotationDegrees.toFloat()) }
-    val square =
-        Bitmap.createBitmap(bmp, (w - side) / 2, (h - side) / 2, side, side, rotation, false)
-    if (bmp !== square) bmp.recycle()
-    return square
 }

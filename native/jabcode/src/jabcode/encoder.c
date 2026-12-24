@@ -648,15 +648,16 @@ jab_int32 getSymbolCapacity(jab_encode* enc, jab_int32 index)
 	jab_int32 number_of_aps_y = jab_ap_num[enc->symbol_versions[index].y - 1];
 	jab_int32 nb_modules_ap = (number_of_aps_x * number_of_aps_y - 4) * 7;
 	//number of modules for metadata
-	jab_int32 nb_of_bpm = log(enc->color_number) / log(2);
+	int nb_of_bpm = (int)log2(enc->color_number);
+    int metadata_bits = MIN(3, nb_of_bpm);
 	jab_int32 nb_modules_metadata = 0;
 	if(index == 0)	//master symbol
 	{
 		jab_int32 nb_metadata_bits = getMetadataLength(enc, index);
 		if(nb_metadata_bits > 0)
 		{
-			nb_modules_metadata = (nb_metadata_bits - MASTER_METADATA_PART1_LENGTH) / nb_of_bpm; //only modules for PartII
-			if((nb_metadata_bits - MASTER_METADATA_PART1_LENGTH) % nb_of_bpm != 0)
+			nb_modules_metadata = (nb_metadata_bits - MASTER_METADATA_PART1_LENGTH) / metadata_bits; //only modules for PartII
+			if((nb_metadata_bits - MASTER_METADATA_PART1_LENGTH) % metadata_bits != 0)
 			{
 				nb_modules_metadata++;
 			}
@@ -899,7 +900,7 @@ jab_boolean encodeMasterMetadata(jab_encode* enc)
 	jab_int32 E_length = 6;
 	jab_int32 MSK_length = 3;
 	//set master metadata variables
-	jab_int32 Nc = log(enc->color_number)/log(2.0) - 1;
+	jab_int32 Nc = log2(enc->color_number) - 1;
 	jab_int32 V = ((enc->symbol_versions[0].x -1) << 5) + (enc->symbol_versions[0].y - 1);
 	jab_int32 E1 = enc->symbols[0].wcwr[0] - 3;
 	jab_int32 E2 = enc->symbols[0].wcwr[1] - 4;
@@ -1015,46 +1016,32 @@ jab_boolean updateMasterMetadataPartII(jab_encode* enc, jab_int32 mask_ref)
  * @brief Update master symbol metadata PartII if the default masking reference is changed
  * @param enc the encode parameter
 */
+static void writePartII(jab_encode *enc, int count, int x, int y)
+{
+    jab_symbol *master = &enc->symbols[0];
+    int bits = enc->color_number == 4 ? 2 : 3;
+    int pos = MASTER_METADATA_PART1_LENGTH;
+    while (pos < master->metadata->length) {
+        int value = 0;
+        for (int i = 0; i < bits; ++i) {
+            value <<= 1;
+            if (pos < master->metadata->length) value |= master->metadata->data[pos++];
+        }
+        int offset = y * master->side_size.x + x;
+        master->matrix[offset] = jabCorner(enc->color_number, value);
+        master->data_map[offset] = 0;
+        getNextMetadataModuleInMaster(master->side_size.y, master->side_size.x, ++count, &x, &y);
+    }
+}
+
 void placeMasterMetadataPartII(jab_encode* enc)
 {
-    //rewrite metadata in master with mask information
-    jab_int32 nb_of_bits_per_mod = log(enc->color_number)/log(2);
-    jab_int32 x = MASTER_METADATA_X;
-    jab_int32 y = MASTER_METADATA_Y;
-    jab_int32 module_count = 0;
-    //skip PartI and color palette
-    jab_int32 color_palette_size = MIN(enc->color_number-2, 64-2);
-    jab_int32 module_offset = MASTER_METADATA_PART1_MODULE_NUMBER + color_palette_size*COLOR_PALETTE_NUMBER;
-    for(jab_int32 i=0; i<module_offset; i++)
-	{
-		module_count++;
-        getNextMetadataModuleInMaster(enc->symbols[0].side_size.y, enc->symbols[0].side_size.x, module_count, &x, &y);
-	}
-	//update PartII
-	jab_int32 partII_bit_start = MASTER_METADATA_PART1_LENGTH;
-	jab_int32 partII_bit_end = MASTER_METADATA_PART1_LENGTH + MASTER_METADATA_PART2_LENGTH;
-	jab_int32 metadata_index = partII_bit_start;
-	while(metadata_index <= partII_bit_end)
-	{
-    	jab_byte color_index = enc->symbols[0].matrix[y*enc->symbols[0].side_size.x + x];
-		for(jab_int32 j=0; j<nb_of_bits_per_mod; j++)
-		{
-			if(metadata_index <= partII_bit_end)
-			{
-				jab_byte bit = enc->symbols[0].metadata->data[metadata_index];
-				if(bit == 0)
-					color_index &= ~(1UL << (nb_of_bits_per_mod-1-j));
-				else
-					color_index |= 1UL << (nb_of_bits_per_mod-1-j);
-				metadata_index++;
-			}
-			else
-				break;
-		}
-        enc->symbols[0].matrix[y*enc->symbols[0].side_size.x + x] = color_index;
-        module_count++;
-        getNextMetadataModuleInMaster(enc->symbols[0].side_size.y, enc->symbols[0].side_size.x, module_count, &x, &y);
-    }
+    int x = MASTER_METADATA_X, y = MASTER_METADATA_Y;
+    int count = MASTER_METADATA_PART1_MODULE_NUMBER + (MIN(enc->color_number, 64)-2)*COLOR_PALETTE_NUMBER;
+    jab_vector2d side = enc->symbols[0].side_size;
+    for (int i = 1; i <= count; ++i)
+        getNextMetadataModuleInMaster(side.y, side.x, i, &x, &y);
+    writePartII(enc, count, x, y);
 }
 
 /**
@@ -1136,7 +1123,7 @@ jab_boolean createMatrix(jab_encode* enc, jab_int32 index, jab_data* ecc_encoded
     memset(enc->symbols[index].data_map, 1, enc->symbols[index].side_size.x * enc->symbols[index].side_size.y * sizeof(jab_byte));
 
     //set alignment patterns
-    jab_int32 Nc = log(enc->color_number)/log(2.0) - 1;
+    jab_int32 Nc = log2(enc->color_number) - 1;
 	jab_byte apx_core_color = apx_core_color_index[Nc];
 	jab_byte apx_peri_color = apn_core_color_index[Nc];
 	jab_int32 side_ver_x_index = SIZE2VERSION(enc->symbols[index].side_size.x) - 1;
@@ -1293,7 +1280,7 @@ jab_boolean createMatrix(jab_encode* enc, jab_int32 index, jab_data* ecc_encoded
     }
 
     //Metadata and color palette placement
-    jab_int32 nb_of_bits_per_mod = log(enc->color_number) / log(2);
+    jab_int32 nb_of_bits_per_mod = log2(enc->color_number);
     jab_int32 color_index;
     jab_int32 module_count = 0;
     jab_int32 x;
@@ -1322,7 +1309,7 @@ jab_boolean createMatrix(jab_encode* enc, jab_int32 index, jab_data* ecc_encoded
 				//place two modules according to the value of every 3 bits
                 for(jab_int32 i=0; i<2; i++)
 				{
-					color_index = nc_color_encode_table[val][i] % enc->color_number;
+					color_index = jabCorner(enc->color_number, nc_color_encode_table[val][i]);
 					enc->symbols[index].matrix  [y*enc->symbols[index].side_size.x + x] = color_index;
 					enc->symbols[index].data_map[y*enc->symbols[index].side_size.x + x] = 0;
 					module_count++;
@@ -1332,50 +1319,16 @@ jab_boolean createMatrix(jab_encode* enc, jab_int32 index, jab_data* ecc_encoded
 			}
 		}
 		//color palette
-		for(jab_int32 i=2; i<MIN(enc->color_number, 64); i++)	//skip the first two colors in finder pattern
-		{
-			enc->symbols[index].matrix  [y*enc->symbols[index].side_size.x+x] = palette_index[master_palette_placement_index[0][i]%enc->color_number];
-			enc->symbols[index].data_map[y*enc->symbols[index].side_size.x+x] = 0;
-			module_count++;
-			getNextMetadataModuleInMaster(enc->symbols[index].side_size.y, enc->symbols[index].side_size.x, module_count, &x, &y);
-
-			enc->symbols[index].matrix  [y*enc->symbols[index].side_size.x+x] = palette_index[master_palette_placement_index[1][i]%enc->color_number];
-			enc->symbols[index].data_map[y*enc->symbols[index].side_size.x+x] = 0;
-			module_count++;
-			getNextMetadataModuleInMaster(enc->symbols[index].side_size.y, enc->symbols[index].side_size.x, module_count, &x, &y);
-
-			enc->symbols[index].matrix  [y*enc->symbols[index].side_size.x+x] = palette_index[master_palette_placement_index[2][i]%enc->color_number];
-			enc->symbols[index].data_map[y*enc->symbols[index].side_size.x+x] = 0;
-			module_count++;
-			getNextMetadataModuleInMaster(enc->symbols[index].side_size.y, enc->symbols[index].side_size.x, module_count, &x, &y);
-
-			enc->symbols[index].matrix  [y*enc->symbols[index].side_size.x+x] = palette_index[master_palette_placement_index[3][i]%enc->color_number];
-			enc->symbols[index].data_map[y*enc->symbols[index].side_size.x+x] = 0;
-			module_count++;
-			getNextMetadataModuleInMaster(enc->symbols[index].side_size.y, enc->symbols[index].side_size.x, module_count, &x, &y);
-		}
-		//metadata PartII
-		if(!isDefaultMode(enc))
-		{
-			while(metadata_index < enc->symbols[index].metadata->length)
-			{
-				color_index = 0;
-				for(jab_int32 j=0; j<nb_of_bits_per_mod; j++)
-				{
-					if(metadata_index < enc->symbols[index].metadata->length)
-					{
-						color_index += ((jab_int32)enc->symbols[index].metadata->data[metadata_index]) << (nb_of_bits_per_mod-1-j);
-						metadata_index++;
-					}
-					else
-						break;
-				}
-				enc->symbols[index].matrix  [y*enc->symbols[index].side_size.x + x] = color_index;
-				enc->symbols[index].data_map[y*enc->symbols[index].side_size.x + x] = 0;
-				module_count++;
-				getNextMetadataModuleInMaster(enc->symbols[index].side_size.y, enc->symbols[index].side_size.x, module_count, &x, &y);
-			}
-		}
+        for (int i = 2; i < palette_index_size; ++i) {
+            for (int corner = 0; corner < COLOR_PALETTE_NUMBER; ++corner) {
+                int slot = jabPaletteSlot(enc->color_number, corner, i);
+                int offset = y * enc->symbols[0].side_size.x + x;
+                enc->symbols[0].matrix[offset] = palette_index[slot];
+                enc->symbols[0].data_map[offset] = 0;
+                getNextMetadataModuleInMaster(enc->symbols[0].side_size.y, enc->symbols[0].side_size.x, ++module_count, &x, &y);
+            }
+        }
+        if (!isDefaultMode(enc)) writePartII(enc, module_count, x, y);
     }
     else//place color palette in slave symbol
     {
@@ -2176,6 +2129,43 @@ jab_boolean setSlaveMetadata(jab_encode* enc)
 	return JAB_SUCCESS;
 }
 
+// Upper -> Byte shifts return to Upper after each run. Keep each count
+// within the 13-bit extended length field, including the 16-byte bias.
+enum { BYTE_RUN = 8207 };
+static int byteRunBits(int n)
+{
+    int bits = 0;
+    while (n > 0) {
+        int run = MIN(n, BYTE_RUN);
+        bits += 8*run + latch_shift_to[0][13] + (run > 15 ? 13 : 0);
+        n -= run;
+    }
+    return bits;
+}
+
+static jab_data *encodeByteRuns(const jab_data *input)
+{
+    if (input->length < 1 || input->length > 2*BYTE_RUN) return NULL;
+    int length = byteRunBits(input->length);
+    jab_data *result = malloc(sizeof(jab_data) + length);
+    if (!result) return NULL;
+    result->length = length;
+    for (int i = 0, pos = 0; i < input->length;) {
+        int run = MIN(input->length - i, BYTE_RUN);
+        convert_dec_to_bin(124, result->data, pos, 7);
+        pos += 7;
+        convert_dec_to_bin(run <= 15 ? run : 0, result->data, pos, 4);
+        pos += 4;
+        if (run > 15) {
+            convert_dec_to_bin(run - 16, result->data, pos, 13);
+            pos += 13;
+        }
+        for (int end = i + run; i < end; ++i, pos += 8)
+            convert_dec_to_bin((jab_byte)input->data[i], result->data, pos, 8);
+    }
+    return result;
+}
+
 /**
  * @brief Generate JABCode
  * @param enc the encode parameters
@@ -2196,29 +2186,13 @@ jab_int32 generateJABCode(jab_encode* enc, jab_data* data)
         return 2;
     }
 
+    if (enc->color_number > 8 && enc->symbol_number > 1) return 4;
     //initialize symbols and set metadata in symbols
     if(!InitSymbols(enc))
 		return 3;
 
-    //get the optimal encoded length and encoding sequence
-    jab_int32 encoded_length;
-    // VoiceQR: one standard Upper -> Byte run (maximum 8207 bytes).
-    if(data->length < 1 || data->length > 8207) return 4;
-    encoded_length = 8*data->length + latch_shift_to[0][13] + (data->length>15 ? 13 : 0);
-    jab_int32* encode_seq = calloc(data->length+2, sizeof(jab_int32));
-    if(encode_seq) for(int i=1;i<=data->length;i++) encode_seq[i]=13;
-    if(encode_seq == NULL)
-	{
-		reportError("Analyzing input data failed");
-		return 1;
-    }
-	//encode data using optimal encoding modes
-    jab_data* encoded_data = encodeData(data, encoded_length, encode_seq);
-    free(encode_seq);
-    if(encoded_data == NULL)
-    {
-        return 1;
-    }
+    jab_data *encoded_data = encodeByteRuns(data);
+    if (!encoded_data) return 1;
     //set master symbol version if not given
     if(enc->symbol_number == 1 && (enc->symbol_versions[0].x == 0 || enc->symbol_versions[0].y == 0))
     {
@@ -2335,7 +2309,13 @@ int jabByteCapacity(int colors,int version,int ecc) {
     e->symbol_versions[0]=(jab_vector2d){version,version};
     e->symbol_ecc_levels[0]=ecc;
     int wc=ecclevel2wcwr[ecc][0],wr=ecclevel2wcwr[ecc][1];
-    int available=getSymbolCapacity(e,0)/wr*(wr-wc)-5-latch_shift_to[0][13];
+    int available=getSymbolCapacity(e,0)/wr*(wr-wc)-5;
     destroyEncode(e);
-    return available >= 16*8+13 ? MIN(8207,(available-13)/8) : MIN(15,available/8);
+    int lo = 0, hi = available / 8;
+    while (lo < hi) {
+        int mid = (lo + hi + 1)/2;
+        if (byteRunBits(mid) <= available) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo;
 }

@@ -1,7 +1,6 @@
 package dev.voiceqr.player
 
 import android.annotation.SuppressLint
-import android.graphics.ImageFormat
 import android.os.SystemClock
 import android.util.Size
 import android.view.MotionEvent
@@ -20,36 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.suspendCancellableCoroutine
-
-private suspend fun ImageCapture.jpeg(executor: Executor): ByteArray =
-    suspendCancellableCoroutine { continuation ->
-        takePicture(executor, object : ImageCapture.OnImageCapturedCallback() {
-            override fun onCaptureSuccess(image: ImageProxy) {
-                try {
-                    if (!continuation.isActive) return
-                    check(image.format == ImageFormat.JPEG)
-                    val buffer = image.planes[0].buffer
-                    val bytes = ByteArray(buffer.remaining())
-                    buffer.get(bytes)
-                    continuation.resume(bytes)
-                } catch (e: Exception) {
-                    continuation.resumeWithException(e)
-                } finally {
-                    image.close()
-                }
-            }
-
-            override fun onError(exception: ImageCaptureException) {
-                continuation.resumeWithException(exception)
-            }
-        })
-    }
 
 @SuppressLint("ClickableViewAccessibility", "MissingPermission")
 @Suppress("DEPRECATION")
@@ -65,7 +36,6 @@ fun CameraSurface(model: VoiceModel) {
             }
         }
     var camera by remember { mutableStateOf<Camera?>(null) }
-    var still by remember { mutableStateOf<ImageCapture?>(null) }
     var torch by remember { mutableStateOf(false) }
     DisposableEffect(owner, view) {
         val executor = Executors.newSingleThreadExecutor()
@@ -89,13 +59,14 @@ fun CameraSurface(model: VoiceModel) {
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build()
                         analysis = frames
+                        val reader = FrameReader()
                         var last = 0L
                         frames.setAnalyzer(executor) { frame ->
                             try {
                                 val now = SystemClock.elapsedRealtime()
-                                if (now - last >= 620 && model.canCapture()) {
+                                if (now - last >= 180 && model.canCapture()) {
                                     last = now
-                                    model.submitFrame(rgbaFrame(frame))
+                                    model.submitFrame(reader.read(frame))
                                 }
                             } catch (_: Exception) {
                                 view.post { if (!disposed) model.status = -12 }
@@ -107,21 +78,7 @@ fun CameraSurface(model: VoiceModel) {
                             if (service.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA))
                                 CameraSelector.DEFAULT_BACK_CAMERA
                             else CameraSelector.DEFAULT_FRONT_CAMERA
-                        val photo = ImageCapture.Builder()
-                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                            .setTargetResolution(Size(4032, 3024))
-                            .setJpegQuality(100)
-                            .build()
-                        val bound = try {
-                            service.bindToLifecycle(owner, lens, preview, frames, photo).also {
-                                still = photo
-                            }
-                        } catch (_: IllegalArgumentException) {
-                            // Some camera HALs only support two concurrent streams.
-                            service.unbind(preview, frames, photo)
-                            still = null
-                            service.bindToLifecycle(owner, lens, preview, frames)
-                        }
+                        val bound = service.bindToLifecycle(owner, lens, preview, frames)
                         camera = bound
                         view.setOnTouchListener { _, event ->
                             if (event.action == MotionEvent.ACTION_UP) {
@@ -143,8 +100,6 @@ fun CameraSurface(model: VoiceModel) {
         )
         onDispose {
             disposed = true
-            still = null
-            camera = null
             view.setOnTouchListener(null)
             analysis?.clearAnalyzer()
             provider?.unbindAll()
@@ -153,29 +108,18 @@ fun CameraSurface(model: VoiceModel) {
     }
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            still?.let { photo ->
-                FilledTonalButton(
-                    onClick = {
-                        model.captureHex { photo.jpeg(ContextCompat.getMainExecutor(context)) }
-                    },
-                    enabled = !model.busy,
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                ) { Text("HexMatrix HD") }
-            }
-            if (camera?.cameraInfo?.hasFlashUnit() == true) {
-                FilledTonalButton(
-                    onClick = {
-                        torch = !torch
-                        camera?.cameraControl?.enableTorch(torch)
-                    },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                ) {
-                    Text(if (torch) model.t("Погасить", "Light off") else model.t("Фонарик", "Light on"))
-                }
+        if (camera?.cameraInfo?.hasFlashUnit() == true) {
+            FilledTonalButton(
+                onClick = {
+                    torch = !torch
+                    camera?.cameraControl?.enableTorch(torch)
+                },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(10.dp),
+            ) {
+                Text(
+                    if (torch) model.t("Выключить фонарик", "Light off")
+                    else model.t("Фонарик", "Light on")
+                )
             }
         }
     }

@@ -12,29 +12,12 @@ object Core {
     }
 
     external fun scan(bitmap: Bitmap): ByteArray
-    external fun scanCamera(bitmap: Bitmap, live: Boolean): ByteArray
 
     external fun info(data: ByteArray, fields: LongArray): ByteArray
 
     external fun pcm(data: ByteArray): ByteArray
 
     external fun join(parts: ByteArray): ByteArray
-}
-
-class HexFile(val extension: String, val data: ByteArray) {
-    val name: String
-        get() {
-            val known = setOf("txt", "wav", "opus", "ogg", "mp3", "m4a", "jpeg", "png", "jpg",
-                "avif", "webp", "mp4", "webm", "pdf", "vqr", "vqs")
-            return "HexMatrix." + if (extension in known) extension else "bin"
-        }
-
-    companion object {
-        fun parse(bytes: ByteArray): HexFile? {
-            if (bytes.size < 8 || bytes.decodeToString(0, 4) !in setOf("HMX1", "HMX2")) return null
-            return HexFile(bytes.decodeToString(4, 8).trimEnd('\u0000'), bytes.copyOfRange(8, bytes.size))
-        }
-    }
 }
 
 class Note(val data: ByteArray) {

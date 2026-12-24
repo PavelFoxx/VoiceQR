@@ -2,7 +2,7 @@
 
 ## Windows x64, PowerShell 7
 
-Для сборки 1.5 использовались .NET SDK 10.0.400, Python 3.12, CMake 3.22.1, Ninja и LLVM-MinGW 20261215 UCRT x86_64. Распакуйте LLVM-MinGW в `.work/llvm`, добавьте его каталог bin, CMake и Ninja в PATH. CMake загрузит libogg, opus, opusfile и OpenCORE AMR с проверкой SHA-256. Для локальной сборки можно положить исходные архивы `libogg-1.3.6.tar.gz`, `opus-1.6.1.tar.gz`, `opencore-amr-0.1.6.tar.gz` и `opusfile-0.12.tar.gz` в `.work`.
+Для сборки 1.6 под Windows использовались .NET SDK 10.0.400, Python 3.12, CMake 3.22.1, Ninja и LLVM-MinGW 20261215 UCRT x86_64. Распакуйте LLVM-MinGW в `.work/llvm`, добавьте его каталог bin, CMake и Ninja в PATH. CMake загрузит libogg, opus, opusfile и OpenCORE AMR с проверкой SHA-256. Для локальной сборки можно положить исходные архивы `libogg-1.3.6.tar.gz`, `opus-1.6.1.tar.gz`, `opencore-amr-0.1.6.tar.gz` и `opusfile-0.12.tar.gz` в `.work`.
 
 ```powershell
 ./scripts/prepare.ps1

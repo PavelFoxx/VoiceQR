@@ -97,7 +97,6 @@ fun VoiceUI(vm: VoiceModel) {
                         Page.SCAN -> ScannerScreen(vm)
                         Page.PLAY -> PlayerScreen(vm)
                         Page.HISTORY -> HistoryScreen(vm)
-                        Page.FILE -> FileScreen(vm)
                     }
                 }
             }
@@ -250,9 +249,6 @@ private fun ScannerScreen(vm: VoiceModel) {
             Spacer(Modifier.width(9.dp))
             Text(vm.t("Открыть изображение", "Open image"), fontSize = 16.sp)
         }
-        Text(vm.t("Камера распознаёт JAB Code и HexMatrix. Для мелких символов используйте «HexMatrix HD», если кнопка доступна, или откройте исходный PNG.",
-            "The camera reads JAB Code and HexMatrix. For small symbols, use HexMatrix HD when available or open the original PNG."),
-            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(
             onClick = { vm.navigate(Page.HISTORY) },
             modifier = wide,
@@ -266,28 +262,6 @@ private fun ScannerScreen(vm: VoiceModel) {
             TextButton(onClick = { vm.navigate(Page.PLAY) }) {
                 Text(vm.t("Вернуться к записи", "Back to audio"))
             }
-    }
-}
-
-@Composable
-private fun FileScreen(vm: VoiceModel) {
-    val file = vm.attachment ?: return
-    val save = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
-        if (uri != null) vm.exportOriginal(uri, file.data)
-    }
-    Column(full.verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("HexMatrix", fontWeight = FontWeight.Bold, fontSize = 28.sp)
-        Text(file.name + "  ·  " + file.data.size + vm.t(" Б", " B"))
-        Button(onClick = { save.launch(file.name) }, modifier = wide, shape = RoundedCornerShape(16.dp)) {
-            Text(vm.t("Сохранить файл", "Save file"))
-        }
-        if (vm.status != 0) Text(vm.message())
-        if (file.extension == "txt") {
-            androidx.compose.foundation.text.selection.SelectionContainer {
-                Text(remember(file) { file.data.decodeToString() })
-            }
-        }
     }
 }
 
