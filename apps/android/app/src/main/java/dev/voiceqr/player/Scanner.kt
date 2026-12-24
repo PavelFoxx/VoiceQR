@@ -24,7 +24,8 @@ class ScanService : Service() {
                     val bitmap = requireNotNull(request.data.getParcelable<Bitmap>("bitmap"))
                     val bytes =
                         try {
-                            Core.scan(bitmap)
+                            val stream = request.data.getLong("stream")
+                            if (stream == 0L) Core.scan(bitmap) else Core.scanFrame(bitmap, stream)
                         } finally {
                             bitmap.recycle()
                         }
@@ -75,7 +76,7 @@ class ScanClient(private val context: Context) : ServiceConnection {
         ready = CompletableDeferred()
     }
 
-    suspend fun scan(bitmap: Bitmap): ByteArray =
+    suspend fun scan(bitmap: Bitmap, stream: Long = 0L): ByteArray =
         withContext(Dispatchers.Main.immediate) {
             lock.withLock {
                 withTimeout(20000) {
@@ -94,7 +95,10 @@ class ScanClient(private val context: Context) : ServiceConnection {
                         val request =
                             Message.obtain(null, ++serial).apply {
                                 replyTo = response
-                                data = Bundle().apply { putParcelable("bitmap", bitmap) }
+                                data = Bundle().apply {
+                                    putParcelable("bitmap", bitmap)
+                                    putLong("stream", stream)
+                                }
                             }
                         withContext(Dispatchers.IO) { remote.send(request) }
                         job.await()
@@ -137,7 +141,7 @@ class FrameReader {
 
     fun read(frame: ImageProxy): Bitmap {
         val plane = frame.planes[0]
-        val side = min(frame.width, frame.height)
+        val side = minOf(frame.width, frame.height, 2400)
         val left = (frame.width - side) / 2
         val top = (frame.height - side) / 2
         val b = plane.buffer.duplicate()

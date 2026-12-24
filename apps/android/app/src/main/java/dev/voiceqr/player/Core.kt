@@ -13,6 +13,8 @@ object Core {
 
     external fun scan(bitmap: Bitmap): ByteArray
 
+    external fun scanFrame(bitmap: Bitmap, stream: Long): ByteArray
+
     external fun info(data: ByteArray, fields: LongArray): ByteArray
 
     external fun pcm(data: ByteArray): ByteArray

@@ -9,11 +9,26 @@
 
 **Вся запись хранится в изображении.** После установки приложения работают без интернета, регистрации и облачного хранилища.
 
-## Палитры JAB Code в VoiceQR 1.6
+## VoiceQR 1.7 для Android и Windows
 
-В Windows Studio откройте **Сжатие и код → Параметры кода → Цвета**. Studio показывает вместимость и разницу с 8 цветами при выбранных матрице и коррекции. Для режима «Минимальная» показан предел V32. Самая маленькая подходящая матрица подбирается для конкретной записи.
+[Скачать весь выпуск](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-1.7.0.zip) · [Android Player](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Player.apk) · [Windows Studio](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Studio-Windows-x64.zip)
 
-Для 16–256 цветов нужен **VoiceQR Player 1.6** или новее. Он определяет палитру автоматически и при съёмке, и при открытии файла. Это расширение формата VoiceQR. Совместимость с другими считывателями JAB Code не проверялась.
+**Съёмка на телефон.** Оставьте в кадре все углы и белую рамку. Коснитесь кода для фокусировки. Player сначала пробует прочитать один кадр. Если данных недостаточно, он может объединить до пяти кадров одного кода. При съёмке 128 и 256 цветов держите телефон ровно и уберите отражения. Если ячейки мелкие, нажмите «Включить HD». Запрашиваемое разрешение зависит от возможностей камеры.
+
+**Большие матрицы.** В Windows Studio откройте «Сжатие и код → Параметры кода → Матрица». Для максимального размера выберите **V124 · 512 × 512**. В режиме «Авто до V32» верхний предел остался равным 145 × 145. Расширенные сетки V33–V124 требуют Player 1.7 или новее. Для них предпочтителен исходный PNG. Максимальный размер с белой рамкой в экспорте Studio составляет 2080 × 2080 пикселей.
+
+| Палитра | V32, ECC 3 | V124, ECC 3 | V124, ECC 1 |
+|---|---:|---:|---:|
+| 128 цветов | 9 789 Б | 124 171 Б | 139 692 Б |
+| 256 цветов | 11 189 Б | 141 911 Б | 159 651 Б |
+
+Это расчёт вместимости одного символа с учётом служебных ячеек и коррекции. Большая матрица требует больше деталей в кадре. Скорость распознавания на телефоне и устойчивость к бликам в версии 1.7 не измерялись.
+
+## Палитры JAB Code
+
+В Windows Studio откройте **Сжатие и код → Параметры кода → Цвета**. Studio показывает вместимость и разницу с 8 цветами при выбранных матрице и коррекции. Для режима «Авто до V32» показан предел V32. Самая маленькая подходящая матрица подбирается для конкретной записи.
+
+Для 16–256 цветов в сетках до V32 нужен **VoiceQR Player 1.6** или новее. Он определяет палитру автоматически и при съёмке, и при открытии файла. Это расширение формата VoiceQR. Совместимость с другими считывателями JAB Code не проверялась.
 
 | Цветов | Бит на ячейку данных | V16, байт | V32, байт | Прирост к 8 цветам на V32 | Opus 6000 на V32 |
 |---:|---:|---:|---:|---:|---:|
@@ -64,18 +79,18 @@ AMR-NB передаёт речь в телефонной полосе часто
 - Opus работает с монофоническим звуком 48 кГц при 4–6 кбит/с с шагом 0,5 кбит/с, а также при 8, 12, 16, 24 или 32 кбит/с. Codec2 экономит место. В меню «Ещё» можно сохранить отдельный файл Opus.
 - На Android наведите камеру на JAB Code или выберите «Открыть изображение». Player автоматически определит кодек. Для серии отсканируйте все части в любом порядке.
 
-## Скачать VoiceQR 1.6
+## Скачать VoiceQR 1.7
 
 | Приложение или материалы | Скачать |
 | --- | --- |
-| Studio для Windows 10 и 11, x64 | [ZIP для Windows](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.6.0/VoiceQR-Studio-Windows-x64.zip) |
-| Player для Android 8 и новее, arm64-v8a и x86_64 | [Основной APK](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.6.0/VoiceQR-Player.apk) · [APK для параллельной установки](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.6.0/VoiceQR-Player-parallel.apk) |
-| Одна голосовая запись в семи палитрах | [Семь PNG](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.6.0/VoiceQR-JAB-Palettes.zip) |
-| Все файлы выпуска | [Полный пакет 1.6](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.6.0/VoiceQR-1.6.0.zip) · [Контрольные суммы](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.6.0/SHA256SUMS.txt) |
+| Studio для Windows 10 и 11, x64 | [ZIP для Windows](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Studio-Windows-x64.zip) |
+| Player для Android 8 и новее, arm64-v8a и x86_64 | [Основной APK](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Player.apk) · [APK для параллельной установки](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Player-parallel.apk) |
+| Одна голосовая запись в семи палитрах | [Семь PNG](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-JAB-Palettes.zip) |
+| Все файлы выпуска | [Полный пакет 1.7](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-1.7.0.zip) · [Контрольные суммы](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/SHA256SUMS.txt) |
 
 **На Windows** распакуйте всю папку и запустите `VoiceQR Studio.exe`. Оставьте обе DLL рядом с ним.
 
-**На Android** откройте APK в файловом менеджере. Для обновления выберите тот же вариант Player, который установлен сейчас. Основной и параллельный варианты имеют отдельные истории. Чтобы сохранить доступ к кодам других форматов из [выпуска 1.5](https://github.com/PavelFoxx/VoiceQR/releases/tag/v1.5.0), оставьте старую версию и установите 1.6 рядом с ней. В версии 1.6 поддерживается только JAB Code.
+**На Android** откройте APK в файловом менеджере. Для обновления выберите тот же вариант Player, который установлен сейчас. Основной и параллельный варианты имеют отдельные истории. Чтобы сохранить доступ к кодам других форматов из [выпуска 1.5](https://github.com/PavelFoxx/VoiceQR/releases/tag/v1.5.0), оставьте старую версию и установите 1.7 рядом с ней. В версии 1.7 поддерживается только JAB Code.
 
 **Для Mac с процессором Intel** доступна [Studio 1.0 для macOS 14 и новее](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.0.0/VoiceQR-Studio-macOS-Intel.zip). Новые палитры в эту сборку не входят.
 
@@ -110,4 +125,4 @@ AMR-NB передаёт речь в телефонной полосе часто
 
 ---
 
-[О выпуске 1.6](https://github.com/PavelFoxx/VoiceQR/releases/tag/v1.6.0) · [Что проверено](docs/RESULTS.md) · [Лицензии компонентов](docs/DEPENDENCIES.md) · [Сборка из исходников](docs/BUILDING.md)
+[О выпуске 1.7](https://github.com/PavelFoxx/VoiceQR/releases/tag/v1.7.0) · [Что проверено](docs/RESULTS.md) · [Лицензии компонентов](docs/DEPENDENCIES.md) · [Сборка из исходников](docs/BUILDING.md)

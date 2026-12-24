@@ -15,10 +15,10 @@ internal static class Export
     // One rect per run of adjacent cells. White is the full background, including the quiet zone.
     public static string Svg(Symbol symbol, double cm)
     {
-        int side = symbol.Image.PixelWidth, count = side / 8;
+        int side = symbol.Image.PixelWidth, pitch = symbol.Pitch, count = side / pitch;
         var pixels = new byte[side * side * 4];
         symbol.Image.CopyPixels(pixels, side * 4, 0);
-        int Rgb(int x, int y) => BitConverter.ToInt32(pixels, ((y * 8 + 4) * side + x * 8 + 4) * 4) & 0xFFFFFF;
+        int Rgb(int x, int y) => BitConverter.ToInt32(pixels, ((y * pitch + pitch / 2) * side + x * pitch + pitch / 2) * 4) & 0xFFFFFF;
         string size = FormattableString.Invariant($"{cm:0.0}cm");
         var svg = new StringBuilder($"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 {count} {count}\" shape-rendering=\"crispEdges\"><rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>");
         for (int y = 0; y < count; ++y)

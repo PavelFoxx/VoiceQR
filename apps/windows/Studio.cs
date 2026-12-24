@@ -37,7 +37,7 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
     public bool HasAudio => Raw.Length > 0;
     public bool Ready => Preview != null;
     public bool Generated => Symbols.Length > 0;
-    public bool CanSheet => Symbols.Length is > 1 and <= 16;
+    public bool CanSheet => Symbols.Length is > 1 and <= 16 && Preview?.Plan.Version <= 32;
     public bool CanCreate => Preview?.Plan.Fits == true && !Busy;
     public bool CanRecord => Devices.Length > 0;
     public bool Many => Symbols.Length > 1;
@@ -83,7 +83,7 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
         set { if (value >= 0 && value < settings.Rates.Length) Edit(settings with { Mode = settings.Rates[value] }); }
     }
     string[]? matrices;
-    public string[] Matrices => matrices ??= new[] { this["Smallest"] }.Concat(Enumerable.Range(1, 32).Select(v => $"V{v}    ·    {17 + v * 4} × {17 + v * 4}")).ToArray();
+    public string[] Matrices => matrices ??= new[] { this["Smallest"] }.Concat(Enumerable.Range(1, Plan.MaxVersion).Select(v => $"V{v}  ·  {Plan.CellsAt(v)} × {Plan.CellsAt(v)}")).ToArray();
     public string[] EccLevels { get; } = Enumerable.Range(1, 10).Select(e => $"ECC {e}").ToArray();
     public int[] Palettes => Settings.Palettes;
     public string PaletteHint
@@ -95,7 +95,7 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
             int baseline = Core.vq_capacity(8, v, settings.Ecc);
             var delta = settings.Colors == 8 ? "" :
                 $"  ·  {(capacity - baseline) * 100d / baseline:+0.#;-0.#;0}% {this["VsEight"]}";
-            string hint = settings.Colors > 8 ? "\n" + this["DenseHint"] : "";
+            string hint = v > 32 ? "\n" + this["LargeHint"] : settings.Colors > 8 ? "\n" + this["DenseHint"] : "";
             return $"V{v}  ·  {capacity:N0} {this["B"]}{delta}{hint}";
         }
     }
@@ -107,7 +107,7 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
     public int Version
     {
         get => settings.Version;
-        set { if (value is >= 0 and <= 32 && value != Version) Edit(settings with { Version = value, Profile = 3 }); }
+        set { if (value is >= 0 and <= Plan.MaxVersion && value != Version) Edit(settings with { Version = value, Profile = 3 }); }
     }
     public int EccIndex
     {

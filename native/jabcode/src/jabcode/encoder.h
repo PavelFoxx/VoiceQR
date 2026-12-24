@@ -302,6 +302,19 @@ static const jab_int32 jab_ap_num[32] = {2, 2, 2, 2, 2,
 										 8, 8, 8, 8,
 										 9, 9, 9};
 
+// The legacy alignment tables are indexed from zero. On extended
+// grids keep both finder centers fixed and space anchors <=18 cells apart.
+static inline int jabAnchorCount(int idx) {
+    if (idx < 32) return jab_ap_num[idx];
+    int span = VERSION2SIZE(idx+1) - 7;
+    return 1 + (span+17)/18;
+}
+static inline int jabAnchor(int idx, int k) {
+    if (idx < 32) return jab_ap_pos[idx][k]-1;
+    int intervals = jabAnchorCount(idx)-1;
+    return 3 + (k*(VERSION2SIZE(idx+1)-7) + intervals/2)/intervals;
+}
+
 extern void interleaveData(jab_data* data);
 extern jab_int32 maskCode(jab_encode* enc, jab_code* cp);
 extern void maskSymbols(jab_encode* enc, jab_int32 mask_type, jab_int32* masked, jab_code* cp);

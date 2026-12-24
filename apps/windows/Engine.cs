@@ -56,7 +56,11 @@ internal sealed record Settings
 internal sealed record Plan(int Mode, int Version, int Capacity, int Audio, int Header, int Samples, int Parts, int SampleRate)
 {
     public int Total => Audio + Header;
-    public int Cells => 17 + 4 * Version;
+    public const int MaxVersion = 124;
+    public static int CellsAt(int v) => v == MaxVersion ? 512 : 17 + 4 * v;
+    public static int PitchAt(int v) => v <= 32 ? 8 : 4;
+    public int Cells => CellsAt(Version);
+    public int Pitch => PitchAt(Version);
     public double Cm => Math.Ceiling((Cells + 8) * 0.85) / 10;
     public double Fill => (Total + (Parts > 1 ? Parts * 28 : 0)) * 100.0 / Math.Max(1, Capacity * Parts);
     public double Seconds => Samples / (double)SampleRate;
@@ -85,7 +89,7 @@ internal sealed record Plan(int Mode, int Version, int Capacity, int Audio, int 
 }
 
 internal sealed record Preview(Settings Options, Plan Plan, short[] Original, short[] Restored, byte[] Data);
-internal sealed record Symbol(byte[] Payload, byte[] Png)
+internal sealed record Symbol(byte[] Payload, byte[] Png, int Pitch)
 {
     // Keep only compressed pages for a long series of images.
     WeakReference<BitmapSource>? cached;
@@ -176,17 +180,17 @@ internal static class Core
         return Audio.Upsample(pcm);
     }
 
-    static Symbol CheckedPng(byte[] bgra, int side, byte[] expected)
+    static Symbol CheckedPng(byte[] bgra, int side, byte[] expected, int pitch)
     {
         var bitmap = BitmapSource.Create(side, side, 96, 96, PixelFormats.Bgra32, null, bgra, side * 4);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var buffer = new MemoryStream();
         encoder.Save(buffer);
-        return ReadPng(buffer.ToArray(), side, expected);
+        return ReadPng(buffer.ToArray(), side, expected, pitch);
     }
 
-    static Symbol ReadPng(byte[] png, int side, byte[] expected)
+    static Symbol ReadPng(byte[] png, int side, byte[] expected, int pitch)
     {
         using var buffer = new MemoryStream(png, false);
         var decoder = new PngBitmapDecoder(buffer, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
@@ -200,7 +204,7 @@ internal static class Core
         byte[] result = new byte[expected.Length];
         if (vq_scan_document(pixels, side, side, side * 4, result, result.Length) != expected.Length ||
             !result.AsSpan().SequenceEqual(expected)) throw new InvalidDataException("PNG • JAB Code • CRC");
-        return new(expected, png);
+        return new(expected, png, pitch);
     }
 
     public static Symbol[] Create(Preview preview, ulong id, Func<int, byte[]>? saved = null)
@@ -208,7 +212,7 @@ internal static class Core
         var (s, p, _, _, data) = preview;
         if (!p.Fits) throw new InvalidDataException("JAB • Capacity");
         Symbol[] output = new Symbol[p.Parts];
-        int side = (p.Cells + 8) * 8;
+        int side = (p.Cells + 8) * p.Pitch;
         for (int i = 0; i < p.Parts; ++i)
         {
             byte[] part = data;
@@ -219,14 +223,14 @@ internal static class Core
                 if (n <= 0) throw new InvalidDataException("VQS");
                 Array.Resize(ref part, n);
             }
-            if (saved != null) output[i] = ReadPng(saved(i), side, part);
+            if (saved != null) output[i] = ReadPng(saved(i), side, part, p.Pitch);
             else
             {
                 byte[] pixels = new byte[side * side * 4];
-                if (vq_symbol(part, part.Length, s.Colors, p.Version, s.Ecc, 8, pixels, pixels.Length) != side)
+                if (vq_symbol(part, part.Length, s.Colors, p.Version, s.Ecc, p.Pitch, pixels, pixels.Length) != side)
                     throw new InvalidDataException("JAB Code");
                 SwapRedBlue(pixels);
-                output[i] = CheckedPng(pixels, side, part);
+                output[i] = CheckedPng(pixels, side, part, p.Pitch);
             }
         }
         return output;
@@ -235,7 +239,7 @@ internal static class Core
     public static byte[] Sheet(Symbol[] all, Preview preview)
     {
         var (s, p, _, _, data) = preview;
-        if (vq_sheet_layout(all.Length, out int columns, out int scale) <= 0) throw new InvalidDataException("VQS");
+        if (p.Version > 32 || vq_sheet_layout(all.Length, out int columns, out int scale) <= 0) throw new InvalidDataException("VQS");
         int tile = (p.Cells + 8) * scale, side = tile * columns;
         var pixels = new byte[side * side * 4];
         Array.Fill(pixels, (byte)255);
@@ -249,7 +253,7 @@ internal static class Core
                 Buffer.BlockCopy(cell, y * tile * 4, pixels, ((i / columns * tile + y) * side + i % columns * tile) * 4, tile * 4);
         }
         SwapRedBlue(pixels);
-        return CheckedPng(pixels, side, data).Png;
+        return CheckedPng(pixels, side, data, scale).Png;
     }
 
     public static ulong SeriesId() => BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)) | 1UL;

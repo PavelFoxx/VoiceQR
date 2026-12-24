@@ -3,6 +3,7 @@
 #include "voiceqr.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <interf_enc.h>
 extern "C" {
 #include "jabcode.h"
+#include "capture.h"
 int jabByteCapacity(int, int, int);
 int decodeMaster(jab_bitmap *, jab_decoded_symbol *);
 jab_data *decodeData(jab_data *);
@@ -27,7 +29,7 @@ template <class T> static Owned<T> alloc(int bytes) {
 }
 extern "C" int vq_capacity(int c, int v, int e) {
   if ((c != 4 && c != 8 && c != 16 && c != 32 && c != 64 &&
-       c != 128 && c != 256) || v < 1 || v > 32 ||
+       c != 128 && c != 256) || v < 1 || v > JAB_MAX_VERSION ||
       e < 1 || e > 10)
     return 0;
   return jabByteCapacity(c, v, e);
@@ -65,7 +67,7 @@ extern "C" int vq_symbol(const byte *src, int n, int c, int v, int e, int scale,
 // Exact exported PNGs need no finder localization. Infer pitch from quiet
 // zone and verify that pixels actually form a grid before calling libjabcode.
 static int grid(const byte *rgba, int w, int stride, byte *out, int size) {
-  for (int version = 1; version <= 32; version++) {
+  for (int version = 1; version <= JAB_MAX_VERSION; version++) {
     int n = VERSION2SIZE(version);
     if (w % (n + 8))
       continue;
@@ -119,13 +121,12 @@ static int grid(const byte *rgba, int w, int stride, byte *out, int size) {
   }
   return 0;
 }
-extern "C" int vq_scan(const byte *rgba, int w, int h, int stride, byte *out,
+static int scanPixels(const byte *rgba, int w, int h, int stride, byte *out,
                        int size) {
   if (!rgba || !out || w < 60 || h < 60 || w > 4096 || h > 4096 ||
       w * h > 8000000 || stride < w * 4 || stride > 32768)
     return -3;
-  std::lock_guard<std::mutex> lock(guard);
-  if (w == h) {
+  if (!jabInFrame() && w == h) {
     int found = grid(rgba, w, stride, out, size);
     if (found > 0)
       return found;
@@ -143,12 +144,30 @@ extern "C" int vq_scan(const byte *rgba, int w, int h, int stride, byte *out,
   int status = 0;
   jab_decoded_symbol symbol{};
   Owned<jab_data> d(paperCode(bm.get()), free);
-  if (!d)
+  // A registered dense frame already has a valid header. Prefer
+  // new camera evidence over a second pass on the same exposure.
+  if (!d && (!jabAccumulated() || jabAccumulated() == 5))
     d.reset(decodeJABCodeEx(bm.get(), NORMAL_DECODE, &status, &symbol, 1));
   if (!d || d->length <= 0 || d->length > size)
     return status == 1 ? -4 : -5;
   memcpy(out, d->data, d->length);
   return d->length;
+}
+
+extern "C" int vq_scan(const byte *rgba, int w, int h, int stride, byte *out, int size) {
+  std::lock_guard<std::mutex> lock(guard);
+  return scanPixels(rgba,w,h,stride,out,size);
+}
+
+extern "C" int vq_scan_frame(const byte *rgba, int w, int h, int stride,
+                             byte *out, int size, long long stream) {
+  std::lock_guard<std::mutex> lock(guard);
+  using namespace std::chrono;
+  jabStartFrame(stream, duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+  int result = scanPixels(rgba,w,h,stride,out,size);
+  if (result < 0 && jabAccumulated()) result = VQ_ACCUMULATING;
+  jabFinishFrame(result > 0);
+  return result;
 }
 
 namespace {
@@ -438,7 +457,9 @@ extern "C" int vq_split(const byte *data, int n, uint64_t id, int index,
     return VQ_SIZE;
   int len = std::min(chunk, n - index * chunk);
   memcpy(out, "VQS", 3);
-  out[3] = 1;
+  // VQS2 borrows the unused most significant byte of the file
+  // length for the high bits of the piece length. All parts use one version.
+  out[3] = chunk > 65535 ? 2 : 1;
   put32(out + 4, id);
   put32(out + 8, id >> 32);
   out[12] = index;
@@ -446,19 +467,26 @@ extern "C" int vq_split(const byte *data, int n, uint64_t id, int index,
   out[14] = len;
   out[15] = len >> 8;
   put32(out + 16, n);
+  if (out[3] == 2) out[19] = len >> 16;
   put32(out + 20, fileChecksum(data, n));
   memcpy(out + 28, data + index * chunk, len);
   put32(out + 24, checksum(out, 28 + len, 24));
   return len + 28;
 }
+static int partLength(const byte *p) {
+  return p[14] + 256*p[15] + (p[3] == 2 ? 65536*p[19] : 0);
+}
+static uint32_t fileLength(const byte *p) {
+  return read32(p + 16) & (p[3] == 2 ? 0x00ffffffu : 0xffffffffu);
+}
 extern "C" int vq_piece(const byte *p, int n, VQPiece *piece) {
   if (!p || n < 4 || memcmp(p, "VQS", 3))
     return VQ_FORMAT;
-  if (p[3] != 1)
+  if (p[3] != 1 && p[3] != 2)
     return VQ_VERSION;
   if (n <= 28 || n > VQ_SYMBOL_LIMIT || p[12] >= p[13] || p[13] < 2 ||
-      p[13] > VQ_MAX_PARTS || read32(p + 16) > VQ_OPUS_LIMIT ||
-      read32(p + 16) < 19 || n != 28 + p[14] + 256 * p[15] ||
+      p[13] > VQ_MAX_PARTS || fileLength(p) > VQ_OPUS_LIMIT ||
+      fileLength(p) < 19 || n != 28 + partLength(p) ||
       read32(p + 24) != checksum(p, n, 24))
     return VQ_CORRUPT;
   uint64_t id = read32(p + 4) | (uint64_t(read32(p + 8)) << 32);
@@ -476,17 +504,18 @@ extern "C" int vq_join(const byte *parts, int n, byte *out, int cap) {
     const byte *p = parts + at;
     if (n - at < 29)
       return VQ_CORRUPT;
-    int len = p[14] + 256 * p[15];
+    int len = partLength(p);
     if (len + 28 > n - at || used + len > cap ||
         vq_piece(p, len + 28, nullptr) < 0 || p[12] != i ||
         p[13] != parts[13] || memcmp(p + 4, parts + 4, 8) ||
-        memcmp(p + 16, parts + 16, 8))
+        p[3] != parts[3] || fileLength(p) != fileLength(parts) ||
+        memcmp(p + 20, parts + 20, 4))
       return VQ_CORRUPT;
     memcpy(out + used, p + 28, len);
     used += len;
     at += len + 28;
   }
-  if (at != n || used != read32(parts + 16) || used < 19 ||
+  if (at != n || used != fileLength(parts) || used < 19 ||
       read32(parts + 20) != fileChecksum(out, used))
     return VQ_CORRUPT;
   return vq_inspect(out, used, nullptr);

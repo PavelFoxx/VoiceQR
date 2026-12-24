@@ -46,8 +46,11 @@
 #define NORMAL_DECODE		0
 #define COMPATIBLE_DECODE	1
 
-#define VERSION2SIZE(x)		(x * 4 + 17)
-#define SIZE2VERSION(x)		((x - 17) / 4)
+// VoiceQR keeps the original V1..V32 layout. Extended versions use
+// four-module increments through V123 (509), then an even 512 endpoint.
+#define JAB_MAX_VERSION 124
+#define VERSION2SIZE(x) ((x) == JAB_MAX_VERSION ? 512 : (x)*4+17)
+#define SIZE2VERSION(x) ((x) == 512 ? JAB_MAX_VERSION : ((x)-17)/4)
 #define MAX(a,b) 			({__typeof__ (a) _a = (a); __typeof__ (b) _b = (b); _a > _b ? _a : _b;})
 #define MIN(a,b) 			({__typeof__ (a) _a = (a); __typeof__ (b) _b = (b); _a < _b ? _a : _b;})
 

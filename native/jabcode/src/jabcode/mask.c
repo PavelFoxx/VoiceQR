@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 #include "jabcode.h"
 #include "encoder.h"
 #include "detector.h"
@@ -363,7 +364,7 @@ void maskSymbols(jab_encode* enc, jab_int32 mask_type, jab_int32* masked, jab_co
 jab_int32 maskCode(jab_encode* enc, jab_code* cp)
 {
 	jab_int32 mask_type = 0;
-	jab_int32 min_penalty_score = 10000;
+	jab_int32 min_penalty_score = INT_MAX;
 
 	//allocate memory for masked code
     jab_int32* masked = (jab_int32 *)malloc(cp->code_size.x * cp->code_size.y * sizeof(jab_int32));

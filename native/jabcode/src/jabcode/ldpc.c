@@ -373,6 +373,26 @@ jab_int32 *createGeneratorMatrix(jab_int32* matrixA, jab_int32 capacity, jab_int
     return G;
 }
 
+// Pack each message once. Only parity rows need a dot product;
+// the lower part of the systematic generator is the identity.
+static void encodeBlock(const int *g, int length, int rank, const jab_char *src,
+                        int count, jab_char *dst)
+{
+    int stride = (length-rank+31)/32;
+    unsigned packed[stride];
+    memset(packed, 0, sizeof packed);
+    for (int i=0; i<count; ++i)
+        packed[i/32] |= (unsigned)(src[i]&1) << (31-i%32);
+    for (int i=0; i<rank; ++i) {
+        unsigned sum=0;
+        for (int k=0; k<stride; ++k)
+            sum ^= (unsigned)g[i*stride+k] & packed[k];
+        dst[i] = (jab_char)__builtin_parity(sum);
+    }
+    memcpy(dst+rank,src,count);
+    memset(dst+rank+count,0,length-rank-count);
+}
+
 /**
  * @brief LDPC encoding
  * @param data the data to be encoded
@@ -460,24 +480,9 @@ jab_data *encodeLDPC(jab_data* data, jab_int32* coderate_params)
     }
 
     ecc_encoded_data->length = Pg;
-    jab_int32 temp,loop;
-    jab_int32 offset=ceil((Pg_sub_block - matrix_rank)/(jab_float)32);
-    //G * message = ecc_encoded_Data
-    for(jab_int32 iter=0; iter < encoding_iterations; iter++)
-    {
-        for (jab_int32 i=0;i<Pg_sub_block;i++)
-        {
-            temp=0;
-            loop=0;
-            jab_int32 offset_index=offset*i;
-            for (jab_int32 j=iter*Pn_sub_block; j < (iter+1)*Pn_sub_block; j++)
-            {
-                temp ^= (((G[offset_index + loop/32] >> (31-loop%32)) & 1) & ((data->data[j] >> 0) & 1)) << 0;
-                loop++;
-            }
-            ecc_encoded_data->data[i+iter*Pg_sub_block]=(jab_char) ((temp >> 0) & 1);
-        }
-    }
+    for (int iter=0; iter<encoding_iterations; ++iter)
+        encodeBlock(G, Pg_sub_block, matrix_rank, data->data+iter*Pn_sub_block,
+                    Pn_sub_block, ecc_encoded_data->data+iter*Pg_sub_block);
     free(G);
     if(encoding_iterations != nb_sub_blocks)
     {
@@ -506,19 +511,8 @@ jab_data *encodeLDPC(jab_data* data, jab_int32* coderate_params)
             return NULL;
         }
         free(matrixA);
-        offset=ceil((Pg_sub_block - matrix_rank)/(jab_float)32);
-        for (jab_int32 i=0;i<Pg_sub_block;i++)
-        {
-            temp=0;
-            loop=0;
-            jab_int32 offset_index=offset*i;
-            for (jab_int32 j=start; j < data->length; j++)
-            {
-                temp ^= (((G[offset_index + loop/32] >> (31-loop%32)) & 1) & ((data->data[j] >> 0) & 1)) << 0;
-                loop++;
-            }
-            ecc_encoded_data->data[i+last_index]=(jab_char) ((temp >> 0) & 1);
-        }
+        encodeBlock(G, Pg_sub_block, matrix_rank, data->data+start,
+                    data->length-start, ecc_encoded_data->data+last_index);
         free(G);
     }
     return ecc_encoded_data;
@@ -647,7 +641,7 @@ jab_int32 decodeMessage(jab_byte* data, jab_int32* matrix, jab_int32 length, jab
 
 // Keep only the occupied columns of each check. The same two layouts
 // recur throughout a symbol and on subsequent frames of the same video.
-enum { BLOCK_LIMIT = 4096, MAX_WC = 8 };
+enum { BLOCK_LIMIT = 5400, MAX_WC = 8 };
 typedef struct {
     int length, wc, wr, rank;
     jab_uint16 cols[BLOCK_LIMIT * MAX_WC];
@@ -697,7 +691,52 @@ static const PayloadChecks *payloadChecks(int length, int wc, int wr, int last)
     return checks;
 }
 
-static int correctPayload(jab_byte *bits, const PayloadChecks *checks)
+// Layered normalized min-sum for uncertain camera samples. Only enter
+// this path for blocks with a nonzero syndrome. Never commit a partial
+// decision: if convergence fails, the hard decoder gets the original bits.
+static int softBlock(jab_byte *bits, const PayloadChecks *h, const jab_byte *confidence)
+{
+    int belief[BLOCK_LIMIT];
+    short *messages = calloc(h->wr*h->rank, sizeof(short));
+    if (!messages) return 0;
+    for (int i=0; i<h->length; ++i)
+        belief[i] = bits[i] ? -(int)confidence[i] : confidence[i];
+    for (int pass=0; pass<14; ++pass) {
+        for (int r=0; r<h->rank; ++r) {
+            const jab_uint16 *row = h->cols+r*h->wr;
+            short *old = messages+r*h->wr;
+            int value[11], sign=0, first=1024, second=1024, at=-1;
+            for (int k=0; k<h->wr; ++k) {
+                value[k]=belief[row[k]]-old[k];
+                sign ^= value[k]<0;
+                int mag=abs(value[k]);
+                if (mag<first) { second=first; first=mag; at=k; }
+                else if (mag<second) second=mag;
+            }
+            for (int k=0; k<h->wr; ++k) {
+                int mag=((k==at ? second : first)*3+2)/4;
+                old[k]=(sign ^ (value[k]<0)) ? -mag : mag;
+                belief[row[k]]=value[k]+old[k];
+            }
+        }
+        int valid=1;
+        for (int r=0; r<h->rank; ++r) {
+            int parity=0;
+            for (int k=0; k<h->wr; ++k)
+                parity ^= belief[h->cols[r*h->wr+k]]<0;
+            if (parity) { valid=0; break; }
+        }
+        if (valid) {
+            for (int i=0; i<h->length; ++i) bits[i]=belief[i]<0;
+            free(messages);
+            return 1;
+        }
+    }
+    free(messages);
+    return 0;
+}
+
+static int correctPayload(jab_byte *bits, const PayloadChecks *checks, const jab_byte *confidence)
 {
     jab_byte votes[BLOCK_LIMIT], previous[BLOCK_LIMIT] = {0};
     for (int iter = 0; iter <= 25; ++iter) {
@@ -713,6 +752,7 @@ static int correctPayload(jab_byte *bits, const PayloadChecks *checks)
             }
         }
         if (!bad) return 1;
+        if (!iter && confidence && softBlock(bits, checks, confidence)) return 1;
         if (iter == 25) return 0;
         int best = 0;
         for (int i = 0; i < checks->length; ++i)
@@ -726,7 +766,7 @@ static int correctPayload(jab_byte *bits, const PayloadChecks *checks)
     return 0;
 }
 
-static int decodePayload(jab_byte *data, int gross, int wc, int wr)
+int decodePayload(jab_byte *data, int gross, int wc, int wr, const jab_byte *confidence)
 {
     // Match encodeLDPC's partitioning, including a longer final block.
     int block = gross/(gross/2700+1)/wr*wr;
@@ -735,7 +775,7 @@ static int decodePayload(jab_byte *data, int gross, int wc, int wr)
     for (int at = 0; at < gross;) {
         int length = gross-at < 2*block ? gross-at : block;
         const PayloadChecks *checks = payloadChecks(length, wc, wr, length != block);
-        if (!checks || !correctPayload(data+at, checks)) return 0;
+        if (!checks || !correctPayload(data+at, checks, confidence ? confidence+at : NULL)) return 0;
         int payload = length/wr*(wr-wc);
         memmove(data+written, data+at+checks->rank, payload);
         written += payload;
@@ -755,7 +795,7 @@ static int decodePayload(jab_byte *data, int gross, int wc, int wr)
 jab_int32 decodeLDPChd(jab_byte* data, jab_int32 length, jab_int32 wc, jab_int32 wr)
 {
     if (!data || length <= 0) return 0;
-    if (wr > 3) return decodePayload(data, length/wr*wr, wc, wr);
+    if (wr > 3) return decodePayload(data, length/wr*wr, wc, wr, NULL);
     // Metadata uses one short block with its own matrix construction.
     if (length < 2 || length > 128 || length % 2) return 0;
     wc = length/2 > 36 ? 3 : 2;

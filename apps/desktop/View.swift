@@ -320,7 +320,8 @@ struct StudioView: View {
       }.pickerStyle(.menu)
       Picker(t("Матрица", "Matrix"), selection: custom(\.version)) {
         Text(t("Минимальная", "Smallest fit")).tag(0)
-        ForEach(1...32, id: \.self) { i in Text("V\(i)  ·  \(i*4+17) × \(i*4+17)").tag(i) }
+        ForEach(1...123, id: \.self) { i in Text("V\(i)  ·  \(i*4+17) × \(i*4+17)").tag(i) }
+        Text("V124  ·  512 × 512").tag(124)
       }
       Picker(t("Коррекция", "Error correction"), selection: custom(\.ecc)) {
         ForEach(1...10, id: \.self) { i in Text("ECC \(i)").tag(i) }
@@ -441,7 +442,7 @@ struct StudioView: View {
         Spacer()
         Menu(t("Ещё", "More")) {
           Button(t("Исходный WAV", "Original WAV")) { m.export("wav") }.disabled(m.sound == nil)
-          if (2...16).contains(m.codes.count) {
+          if (2...16).contains(m.codes.count) && m.cfg.version <= 32 {
             Button(t("Единый лист PNG · эксперимент", "PNG contact sheet · experimental")) {
               m.sheet()
             }

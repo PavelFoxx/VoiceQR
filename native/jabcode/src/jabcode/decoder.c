@@ -895,6 +895,14 @@ jab_int32 decodeMasterMetadataPartII(jab_bitmap* matrix, jab_decoded_symbol* sym
 		V += part2[i+V_length/2] << (V_length/2 - 1 - i);
 	}
 	symbol->metadata.side_version.y = V + 1;
+    if (matrix->width > 145) {
+        // Only extended grids reinterpret the ten size bits. Always
+        // cross-check the protected value against the measured grid.
+        int field = ((symbol->metadata.side_version.x-1) << 5) | V;
+        int version = SIZE2VERSION(matrix->width);
+        if (field != (512 | version)) return JAB_FAILURE;
+        symbol->metadata.side_version.x = symbol->metadata.side_version.y = version;
+    }
 
 	//read E
 	jab_int32 bit_index = V_length;
@@ -947,11 +955,11 @@ jab_int32 decodeMasterMetadataPartII(jab_bitmap* matrix, jab_decoded_symbol* sym
  * @param pal_ths the palette RGB value thresholds
  * @return the decoded data | NULL if failed
 */
-jab_data* readRawModuleData(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_byte* data_map, jab_float* norm_palette, jab_float* pal_ths)
+static jab_data* readRawModuleData(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_byte* data_map, jab_float* norm_palette, jab_float* pal_ths, jab_byte **confidence)
 {
     jab_int32 color_number = (jab_int32)pow(2, symbol->metadata.Nc + 1);
 	jab_int32 module_count = 0;
-    if (color_number > 8) return jabDenseData(matrix, symbol, data_map);
+    if (color_number > 8) return jabDenseData(matrix, symbol, data_map, confidence);
     jab_data* data = (jab_data*)malloc(sizeof(jab_data) + matrix->width * matrix->height * sizeof(jab_char));
     if(data == NULL)
 	{
@@ -1067,15 +1075,15 @@ void fillDataMap(jab_byte* data_map, jab_int32 width, jab_int32 height, jab_int3
 {
 	jab_int32 side_ver_x_index = SIZE2VERSION(width) - 1;
 	jab_int32 side_ver_y_index = SIZE2VERSION(height) - 1;
-    jab_int32 number_of_ap_x = jab_ap_num[side_ver_x_index];
-    jab_int32 number_of_ap_y = jab_ap_num[side_ver_y_index];
+    jab_int32 number_of_ap_x = jabAnchorCount(side_ver_x_index);
+    jab_int32 number_of_ap_y = jabAnchorCount(side_ver_y_index);
     for(jab_int32 i=0; i<number_of_ap_y; i++)
     {
 		for(jab_int32 j=0; j<number_of_ap_x; j++)
 		{
 			//the center coordinate
-			jab_int32 x_offset = jab_ap_pos[side_ver_x_index][j] - 1;
-            jab_int32 y_offset = jab_ap_pos[side_ver_y_index][i] - 1;
+			jab_int32 x_offset = jabAnchor(side_ver_x_index, j);
+            jab_int32 y_offset = jabAnchor(side_ver_y_index, i);
 			//the cross
 			data_map[y_offset 		* width + x_offset]		  =
 			data_map[y_offset		* width + (x_offset - 1)] =
@@ -1202,7 +1210,8 @@ jab_int32 decodeSymbol(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_byte*
 	fillDataMap(data_map, matrix->width, matrix->height, type);
 
 	//read raw data
-	jab_data* raw_module_data = readRawModuleData(matrix, symbol, data_map, norm_palette, pal_ths);
+	jab_byte *confidence = NULL;
+    jab_data* raw_module_data = readRawModuleData(matrix, symbol, data_map, norm_palette, pal_ths, &confidence);
 	if(raw_module_data == NULL)
 	{
 		JAB_REPORT_ERROR(("Reading raw module data in symbol %d failed", symbol->index))
@@ -1229,6 +1238,7 @@ jab_int32 decodeSymbol(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_byte*
 	free(raw_module_data);
 	if(raw_data == NULL)
 	{
+        free(confidence);
 		JAB_REPORT_ERROR(("Reading raw data in symbol %d failed", symbol->index))
 		return FATAL_ERROR;
 	}
@@ -1241,7 +1251,11 @@ jab_int32 decodeSymbol(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_byte*
 
 	//deinterleave data
 	raw_data->length = Pg;	//drop the padding bits
-    deinterleaveData(raw_data);
+    if (!deinterleaveData(raw_data, confidence)) {
+        free(confidence);
+        free(raw_data);
+        return FATAL_ERROR;
+    }
 
 #if TEST_MODE
 	JAB_REPORT_INFO(("wc:%d, wr:%d, Pg:%d, Pn: %d", wc, wr, Pg, Pn))
@@ -1251,7 +1265,9 @@ jab_int32 decodeSymbol(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_byte*
 #endif // TEST_MODE
 
 	//decode ldpc
-    if(decodeLDPChd((jab_byte*)raw_data->data, Pg, symbol->metadata.ecl.x, symbol->metadata.ecl.y) != Pn)
+    int decoded = decodePayload((jab_byte*)raw_data->data, Pg, wc, wr, confidence);
+    free(confidence);
+    if(decoded != Pn)
     {
 		JAB_REPORT_ERROR(("LDPC decoding for data in symbol %d failed", symbol->index))
 		free(raw_data);
@@ -1332,8 +1348,10 @@ void normalizeColorPalette(jab_decoded_symbol* symbol, jab_float* norm_palette, 
 jab_int32 decodeMaster(jab_bitmap* matrix, jab_decoded_symbol* symbol)
 {
 	if (!matrix || matrix->width < 21 || matrix->height < 21 ||
-        matrix->width > 145 || matrix->height > 145 ||
-        matrix->width % 4 != 1 || matrix->height % 4 != 1)
+        matrix->width > 512 || matrix->height > 512 ||
+        ((matrix->width > 145 || matrix->height > 145) && matrix->width != matrix->height) ||
+        (matrix->width != 512 && matrix->width % 4 != 1) ||
+        (matrix->height != 512 && matrix->height % 4 != 1))
     {
         reportError("Invalid master symbol matrix");
 		return FATAL_ERROR;

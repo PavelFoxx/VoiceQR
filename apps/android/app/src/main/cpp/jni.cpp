@@ -29,7 +29,7 @@ static Bytes from(JNIEnv *env, jbyteArray a) {
   env->GetByteArrayRegion(a, 0, n, (jbyte *)data.data());
   return data;
 }
-API(scan)(JNIEnv *env, jobject, jobject image) {
+static jbyteArray scanImage(JNIEnv *env, jobject image, jlong stream) {
   AndroidBitmapInfo info{};
   void *pixels = nullptr;
   if (!image || AndroidBitmap_getInfo(env, image, &info) ||
@@ -37,10 +37,19 @@ API(scan)(JNIEnv *env, jobject, jobject image) {
       AndroidBitmap_lockPixels(env, image, &pixels))
     return error(env, VQ_FORMAT);
   Bytes bytes(VQ_LIMIT);
-  int n = vq_scan_document((const uint8_t *)pixels, info.width, info.height,
-                           info.stride, bytes.data(), bytes.size());
+  const auto *rgba = static_cast<const uint8_t *>(pixels);
+  int n = stream ? vq_scan_frame(rgba, info.width, info.height, info.stride,
+                                 bytes.data(), bytes.size(), stream)
+                 : vq_scan_document(rgba, info.width, info.height, info.stride,
+                                    bytes.data(), bytes.size());
   AndroidBitmap_unlockPixels(env, image);
   return result(env, bytes.data(), n);
+}
+API(scan)(JNIEnv *env, jobject, jobject image) {
+  return scanImage(env, image, 0);
+}
+API(scanFrame)(JNIEnv *env, jobject, jobject image, jlong stream) {
+  return scanImage(env, image, stream);
 }
 API(info)(JNIEnv *env, jobject, jbyteArray a, jlongArray details) {
   auto d = from(env, a);

@@ -24,7 +24,7 @@ internal static class Library
         var note = JsonSerializer.Deserialize<Note>(File.ReadAllText(index))!;
         if (note.Id != id || !Guid.TryParseExact(note.Revision, "N", out _) ||
             note.Parts is < 1 or > 128 || note.Options.Title.Length > 24 ||
-            note.Options is not { Profile: >= 0 and <= 3, Version: >= 0 and <= 32, Ecc: >= 1 and <= 10 } ||
+            note.Options is not { Profile: >= 0 and <= 3, Version: >= 0 and <= Plan.MaxVersion, Ecc: >= 1 and <= 10 } ||
             !Settings.Palettes.Contains(note.Options.Colors) ||
             !note.Options.Rates.Contains(note.Options.Mode) ||
             note.Cm is < 3 or > 20) throw new InvalidDataException();
@@ -65,7 +65,11 @@ internal static class Library
             png.ReadExactly(header);
             int width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[16..]);
             int height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[20..]);
-            if (width != height || width < 232 || width > 1224 || (width - 200) % 32 != 0)
+            int version = note.Options.Version;
+            bool validSize = version == 0
+                ? width is >= 232 and <= 1224 && (width - 200) % 32 == 0
+                : width == (Plan.CellsAt(version) + 8) * Plan.PitchAt(version);
+            if (width != height || !validSize)
                 return (original, Core.Prepare(original, note.Options, CancellationToken.None), []);
         }
         // A saved series may use a higher rate than today's Auto would choose.

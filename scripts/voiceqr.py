@@ -32,10 +32,12 @@ def decode(data):
     pcm=C.create_string_buffer(info.samples*2)
     assert check(lib.vq_decode(data,len(data),pcm,info.samples))==info.samples
     return pcm.raw
-def symbol(data,c=8,v=0,e=3,scale=8):
+def symbol(data,c=8,v=0,e=3,scale=None):
     if not v: v=next((x for x in range(1,33) if lib.vq_capacity(c,x,e)>=len(data)),0)
     if not v: raise ValueError('Message is too long for a single symbol')
-    w=(v*4+25)*scale
+    if not 1 <= v <= 124: raise ValueError('Version must be 1..124')
+    if scale is None: scale = 4 if v > 32 else 8
+    w=(520 if v == 124 else v*4+25)*scale
     rgba=C.create_string_buffer(w*w*4)
     check(lib.vq_symbol(data,len(data),c,v,e,scale,rgba,len(rgba)))
     return Image.frombytes('RGBA',(w,w),rgba.raw).convert('RGB')
@@ -49,7 +51,7 @@ if __name__=='__main__':
     p.add_argument('source',type=Path)
     p.add_argument('target',type=Path)
     p.add_argument('--mode',type=int,default=1300)
-    p.add_argument('--colors',type=int,default=8,choices=(4,8))
+    p.add_argument('--colors',type=int,default=8,choices=(4,8,16,32,64,128,256))
     p.add_argument('--version',type=int,default=0)
     p.add_argument('--ecc',type=int,default=3)
     p.add_argument('--title',default='')

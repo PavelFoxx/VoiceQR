@@ -15,7 +15,7 @@
 #define JABCODE_DECODER_H
 
 jab_byte jabDenseHeader(const jab_bitmap *matrix, const jab_decoded_symbol *symbol, int x, int y);
-jab_data *jabDenseData(const jab_bitmap *matrix, const jab_decoded_symbol *symbol, const jab_byte *map);
+jab_data *jabDenseData(const jab_bitmap *matrix, const jab_decoded_symbol *symbol, const jab_byte *map, jab_byte **confidence);
 
 #define DECODE_METADATA_FAILED -1
 #define FATAL_ERROR -2	//e.g. out of memory
@@ -67,7 +67,7 @@ typedef enum {
 extern jab_int32 decodeMaster(jab_bitmap* matrix, jab_decoded_symbol* symbol);
 extern jab_int32 decodeSlave(jab_bitmap* matrix, jab_decoded_symbol* symbol);
 extern jab_data* decodeData(jab_data* bits);
-extern void deinterleaveData(jab_data* data);
+extern int deinterleaveData(jab_data* data, jab_byte *confidence);
 extern void getNextMetadataModuleInMaster(jab_int32 matrix_height, jab_int32 matrix_width, jab_int32 next_module_count, jab_int32* x, jab_int32* y);
 extern void demaskSymbol(jab_data* data, jab_byte* data_map, jab_vector2d symbol_size, jab_int32 mask_type, jab_int32 color_number);
 extern jab_int32 readColorPaletteInMaster(jab_bitmap* matrix, jab_decoded_symbol* symbol, jab_byte* data_map, jab_int32* module_count, jab_int32* x, jab_int32* y);

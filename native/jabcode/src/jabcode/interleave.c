@@ -40,13 +40,13 @@ void interleaveData(jab_data* data)
  * @brief In-place deinterleaving
  * @param data the input data to be deinterleaved
 */
-void deinterleaveData(jab_data* data)
+int deinterleaveData(jab_data* data, jab_byte *confidence)
 {
     jab_int32 * index = (jab_int32 *)malloc(data->length * sizeof(jab_int32));
     if(index == NULL)
     {
         reportError("Memory allocation for index buffer in deinterleaver failed");
-        return;
+        return 0;
     }
     for(jab_int32 i=0; i<data->length; i++)
     {
@@ -67,13 +67,20 @@ void deinterleaveData(jab_data* data)
     if(tmp_data == NULL)
     {
         reportError("Memory allocation for temporary buffer in deinterleaver failed");
-        return;
+        free(index);
+        return 0;
     }
 	memcpy(tmp_data, data->data, data->length*sizeof(jab_char));
 	for(jab_int32 i=0; i<data->length; i++)
     {
         data->data[index[i]] = tmp_data[i];
     }
+    if (confidence) {
+        memcpy(tmp_data,confidence,data->length);
+        for (int i=0; i<data->length; ++i)
+            confidence[index[i]]=(jab_byte)tmp_data[i];
+    }
     free(tmp_data);
     free(index);
+    return 1;
 }

@@ -1,5 +1,8 @@
 // VoiceQR camera decoding for 16..256-color primary JAB symbols.
 #include <stdlib.h>
+#include <math.h>
+#include <string.h>
+#include "capture.h"
 #include "jabcode.h"
 #include "encoder.h"
 #include "decoder.h"
@@ -111,7 +114,177 @@ static void interpolate(Reference *out, const Reference *tl, const Reference *tr
                                    mix(bl->level[c][k], br->level[c][k], u), v);
 }
 
-jab_data *jabDenseData(const jab_bitmap *m, const jab_decoded_symbol *s, const jab_byte *map)
+// Keep only sufficient statistics in rectified module space. Pixels
+// from different poses must never be averaged in sensor coordinates.
+typedef struct { float sum, weight; } Estimate;
+typedef struct {
+    long long stream, last;
+    int width, height, colors, mask, wc, wr, frames;
+    unsigned char signature[144];
+    Estimate *values;
+} Burst;
+
+static Burst burst;
+static long long frameTime;
+static int accumulated;
+
+static void clearBurst(void)
+{
+    free(burst.values);
+    memset(&burst, 0, sizeof burst);
+}
+
+void jabStartFrame(long long stream, long long millis)
+{
+    if (stream != burst.stream || millis-burst.last > 850 || millis < burst.last)
+        clearBurst();
+    burst.stream = stream;
+    frameTime = millis;
+    accumulated = 0;
+}
+
+void jabFinishFrame(int success)
+{
+    if (success) clearBurst();
+    frameTime = 0;
+    accumulated = 0;
+}
+
+int jabInFrame(void) { return frameTime != 0; }
+int jabAccumulated(void) { return accumulated; }
+
+// Compare a spatial fingerprint as well as protected metadata. Two codes
+// in a series often share all header fields. Ignore uniform exposure shifts.
+static Estimate *beginEstimate(const jab_bitmap *m, const jab_decoded_symbol *s,
+                               const jab_byte *map, int colors)
+{
+    if (!frameTime || accumulated || colors < 16) return NULL;
+    int width=m->width, height=m->height, wc=s->metadata.ecl.x, wr=s->metadata.ecl.y;
+    unsigned char key[144];
+    int changed=0, count=0;
+    for (int i=0; i<144; ++i) {
+        int pos=((2*i+1)*width*height)/288;
+        while (pos<width*height && map[pos]) ++pos;
+        if (pos>=width*height) { key[i]=0; continue; }
+        const jab_byte *p=m->pixel+pos*(m->bits_per_pixel/8);
+        int a=p[0]-p[2], b=p[1]-p[2];
+        key[i]=(a>22) | ((a<-22)<<1) | ((b>22)<<2) | ((b<-22)<<3);
+        int old=burst.signature[i];
+        if (((old&1) && a<-22) || ((old&2) && a>22) ||
+            ((old&4) && b<-22) || ((old&8) && b>22)) ++changed;
+        ++count;
+    }
+    int match=burst.values && burst.width==width && burst.height==height &&
+        burst.colors==colors && burst.mask==s->metadata.mask_type &&
+        burst.wc==wc && burst.wr==wr && changed*6<count && burst.frames<5;
+    if (!match) {
+        long long stream=burst.stream;
+        clearBurst();
+        burst.stream=stream;
+        burst.values=calloc(3*width*height,sizeof(Estimate));
+        if (!burst.values) return NULL;
+        burst.width=width;
+        burst.height=height;
+        burst.colors=colors;
+        burst.mask=s->metadata.mask_type;
+        burst.wc=wc;
+        burst.wr=wr;
+        memcpy(burst.signature,key,sizeof key);
+    }
+    burst.last=frameTime;
+    accumulated=++burst.frames;
+    return burst.values;
+}
+
+// Isolate cross-channel response using pairs in each reference cube
+// which differ in exactly one coordinate. Require agreement across corners.
+// The curves already include the response at average channel intensity,
+// so subtract only the departure from that midpoint.
+static void estimateLeak(const jab_byte *palette, int colors, const int *levels,
+                         float leak[3][3])
+{
+    int stride=1;
+    for (int source=2; source>=0; --source) {
+        int delta=stride*(levels[source]-1);
+        for (int dest=0; dest<3; ++dest) {
+            if (source==dest) continue;
+            float gains[4];
+            int good=0;
+            for (int corner=0; corner<4; ++corner) {
+                const jab_byte *p=palette+3*corner*colors;
+                int signal=0, response=0, pairs=0;
+                for (int i=0; i<colors; ++i) {
+                    if ((i/stride)%levels[source]) continue;
+                    int range=p[3*(i+delta)+source]-p[3*i+source];
+                    int diff=p[3*(i+delta)+dest]-p[3*i+dest];
+                    if (range<80 || abs(diff)*3>range) continue;
+                    signal+=range;
+                    response+=diff;
+                    ++pairs;
+                }
+                if (pairs<colors/levels[source]/2 || !signal) continue;
+                float gain=(float)response/signal;
+                int at=good++;
+                while (at && gains[at-1]>gain) {
+                    gains[at]=gains[at-1];
+                    --at;
+                }
+                gains[at]=gain;
+            }
+            if (good<3) continue;
+            float mid=(gains[(good-1)/2]+gains[good/2])*.5f;
+            if (fabsf(mid)<.012f || fabsf(mid)>.24f) continue;
+            int votes=0;
+            for (int k=0;k<good;++k) votes+=fabsf(gains[k]-mid)<.05f;
+            if (votes>=3) leak[dest][source]=.8f*mid;
+        }
+        stride*=levels[source];
+    }
+}
+
+// Convert a channel into fractional palette levels before combining frames.
+// Use the local distance between levels to downweight weak contrast. Limit
+// the influence of isolated samples far from an established estimate.
+static float channelEstimate(float sample, const float *curve, int n, int level,
+                             Estimate *history, float *quality)
+{
+    int lo=level-(sample<curve[level]);
+    lo=lo<0 ? 0 : lo>n-2 ? n-2 : lo;
+    float gap=fmaxf(5,curve[lo+1]-curve[lo]);
+    float x=lo+(sample-curve[lo])/gap;
+    x=fminf(n-1,fmaxf(0,x));
+    float weight=fminf(1.0f,gap*(n-1)/205.0f);
+    if (history) {
+        if (history->weight>0) {
+            float delta=fabsf(x-history->sum/history->weight);
+            if (delta>1.0f) weight/=delta*delta;
+        }
+        history->sum+=x*weight;
+        history->weight+=weight;
+        x=history->sum/history->weight;
+        weight=fminf(1.0f,history->weight);
+    }
+    *quality=weight;
+    return x;
+}
+
+// Distances to the closest competing level of each bit. A mask XOR
+// changes bit polarity but preserves this magnitude and the MSB-first order.
+static void bitConfidence(jab_byte **dst, float x, int nearest, int n, float quality)
+{
+    float residual=x-nearest;
+    for (int bit=n/2; bit; bit/=2) {
+        int base=(nearest/bit)*bit;
+        float dist=4;
+        if (base>0) dist=x-(base-1);
+        if (base+bit<n) dist=fminf(dist,base+bit-x);
+        float margin=fmaxf(0,dist*dist-residual*residual);
+        *(*dst)++=(jab_byte)(1+fminf(95,36*quality*margin));
+    }
+}
+
+jab_data *jabDenseData(const jab_bitmap *m, const jab_decoded_symbol *s, const jab_byte *map,
+                       jab_byte **confidence)
 {
     int colors = 1 << (s->metadata.Nc + 1);
     int levels[] = {jabLevels(colors, 0), jabLevels(colors, 1), jabLevels(colors, 2)};
@@ -153,6 +326,11 @@ jab_data *jabDenseData(const jab_bitmap *m, const jab_decoded_symbol *s, const j
 
     jab_data *out = malloc(sizeof(jab_data) + w*h);
     if (!out) return NULL;
+    Estimate *history=beginEstimate(m,s,map,colors);
+    if (jabInFrame()) *confidence=malloc(w*h*(s->metadata.Nc+1));
+    jab_byte *reliability=*confidence;
+    float leak[3][3]={{0}};
+    if (reliability && colors>=64) estimateLeak(s->palette,colors,levels,leak);
     out->length = 0;
     for (int x = 0; x < w; ++x) {
         float u = (float)x*nx/(w-1);
@@ -167,8 +345,24 @@ jab_data *jabDenseData(const jab_bitmap *m, const jab_decoded_symbol *s, const j
                         u-i, v-j, levels);
             const jab_byte *rgb = m->pixel + index*(m->bits_per_pixel/8);
             int value = 0;
-            for (int c = 0; c < 3; ++c)
-                value = value*levels[c] + quantize(rgb[c], r.level[c], levels[c]);
+            for (int c = 0; c < 3; ++c) {
+                float sample=rgb[c];
+                if (reliability && colors>=64) {
+                    for (int k=0;k<3;++k) {
+                        float mid=.5f*(r.level[k][0]+r.level[k][levels[k]-1]);
+                        sample-=leak[c][k]*(rgb[k]-mid);
+                    }
+                }
+                int level=quantize(sample,r.level[c],levels[c]);
+                if (reliability) {
+                    float quality;
+                    float estimate=channelEstimate(sample,r.level[c],levels[c],level,
+                                             history ? history+3*index+c : NULL,&quality);
+                    level=(int)(estimate+.5f);
+                    bitConfidence(&reliability,estimate,level,levels[c],quality);
+                }
+                value=value*levels[c]+level;
+            }
             out->data[out->length++] = (jab_char)value;
         }
     }

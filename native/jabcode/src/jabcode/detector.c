@@ -3387,7 +3387,7 @@ jab_boolean detectMaster(jab_bitmap* bitmap, jab_bitmap* ch[], jab_decoded_symbo
 #if TEST_MODE
 	test_mode_color = 255;
 #endif
-	jab_bitmap* matrix = sampleSymbol(bitmap, pt, side_size);
+	jab_bitmap* matrix = samplePrimary(bitmap, pt, side_size);
 	free(pt);
 #if TEST_MODE
 	saveImage(test_mode_bitmap, "jab_sample_pos_fp.png");

@@ -8,7 +8,7 @@ enum {
   VQ_AMR_LIMIT = 560000, // 10 minutes at 7400 bit/s plus lookahead and metadata
   VQ_OPUS_LIMIT = 2500000,
   VQ_SAMPLES = 4800000,
-  VQ_SYMBOL_LIMIT = 12589, // V32, 256 colors, ECC 1, two Byte shifts
+  VQ_SYMBOL_LIMIT = 159651, // V124, 512 x 512, 256 colors, ECC 1, 20 Byte runs
   VQ_MAX_PARTS = 128,
   VQ_PART_HEADER = 28
 };
@@ -22,7 +22,8 @@ enum {
   VQ_VERSION = -7,
   VQ_CODEC = -8,
   VQ_CORRUPT = -9,
-  VQ_PIECE = -10
+  VQ_PIECE = -10,
+  VQ_ACCUMULATING = -15
 };
 typedef struct {
   int mode, samples, header, bytes;
@@ -40,6 +41,8 @@ int vq_symbol(const uint8_t *src, int n, int colors, int version, int ecc,
               int scale, uint8_t *rgba, int capacity);
 int vq_scan(const uint8_t *rgba, int w, int h, int stride, uint8_t *out,
             int capacity);
+int vq_scan_frame(const uint8_t *rgba, int w, int h, int stride, uint8_t *out,
+                  int capacity, long long stream);
 int vq_sheet_layout(int count, int *columns, int *pitch);
 int vq_scan_document(const uint8_t *rgba, int w, int h, int stride,
                      uint8_t *out, int capacity);

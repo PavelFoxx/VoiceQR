@@ -99,6 +99,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
                     "Камера недоступна. Можно открыть файл",
                     "Camera unavailable. Open a file instead",
                 )
+            -15 -> t("Объединяю кадры. Держите код в фокусе", "Combining frames. Keep the code in focus")
             -13 -> t("Не удалось открыть или сохранить файл", "Could not open or save the file")
             -14 -> t("Не удалось запустить звук", "Cannot start playback")
             1 -> t("WAV сохранён", "WAV saved")
@@ -125,14 +126,14 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
 
     fun canCapture() = !busy && !cameraBusy.get()
 
-    fun submitFrame(bitmap: Bitmap) {
+    fun submitFrame(bitmap: Bitmap, stream: Long = 1L) {
         if (!cameraBusy.compareAndSet(false, true)) {
             bitmap.recycle()
             return
         }
         viewModelScope.launch {
             try {
-                if (page == Page.SCAN && !busy) process(bitmap, generation, true)
+                if (page == Page.SCAN && !busy) process(bitmap, generation, true, stream)
             } finally {
                 bitmap.recycle()
                 cameraBusy.set(false)
@@ -160,9 +161,9 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun process(bmp: Bitmap, key: Int, fromCamera: Boolean) {
+    private suspend fun process(bmp: Bitmap, key: Int, fromCamera: Boolean, stream: Long = 0L) {
         try {
-            val payload = scanner.scan(bmp)
+            val payload = scanner.scan(bmp, stream)
             if (key != generation) return
             val accepted = series.accept(Note(payload))
             if (accepted == null) {
@@ -175,7 +176,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             if (key == generation) {
                 val err = e.message?.toIntOrNull() ?: -5
-                if (!fromCamera || status in listOf(0, -3, -4, -5) || err !in listOf(-3, -4, -5))
+                if (!fromCamera || status in listOf(0, -3, -4, -5, -15) || err !in listOf(-3, -4, -5))
                     status = err
             }
         }

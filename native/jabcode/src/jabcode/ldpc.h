@@ -24,6 +24,7 @@
 //static const jab_vector2d default_ecl = {5, 6};	//This (wc, wr) could be used, if higher robustness is preferred to capacity.
 
 extern jab_data *encodeLDPC(jab_data* data, jab_int32* coderate_params);
+int decodePayload(jab_byte *data, int gross, int wc, int wr, const jab_byte *confidence);
 extern jab_int32 decodeLDPChd(jab_byte* data, jab_int32 length, jab_int32 wc, jab_int32 wr);
 extern jab_int32 decodeLDPC(jab_float* enc, jab_int32 length, jab_int32 wc, jab_int32 wr, jab_byte* dec);
 

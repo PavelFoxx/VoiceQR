@@ -193,7 +193,7 @@ jab_data *paperCode(jab_bitmap *im) {
                             q[1].y, q[2].x, q[2].y, q[3].x, q[3].y);
   if (!pt)
     return nullptr;
-  auto *m = sampleSymbol(im, pt, {side, side});
+  auto *m = samplePrimary(im, pt, {side, side});
   free(pt);
   if (!m)
     return nullptr;

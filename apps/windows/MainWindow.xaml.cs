@@ -111,7 +111,7 @@ public partial class MainWindow : Window
         // Fit a whole number of screen pixels per cell, including the quiet zone.
         double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         double available = Math.Min(SystemParameters.WorkArea.Height, SystemParameters.WorkArea.Width) - 65;
-        int modules = model.Code.PixelWidth / 8;
+        int modules = model.Preview!.Plan.Cells + 8;
         double side = modules * Math.Max(1, Math.Floor(available * scale / modules)) / scale;
         var big = new Image { Source = model.Code, Width = side, Height = side,
                               SnapsToDevicePixels = true, Stretch = Stretch.Uniform };

@@ -644,8 +644,8 @@ jab_int32 getSymbolCapacity(jab_encode* enc, jab_int32 index)
 	//number of modules for alignment pattern
 	jab_int32 side_size_x = VERSION2SIZE(enc->symbol_versions[index].x);
 	jab_int32 side_size_y = VERSION2SIZE(enc->symbol_versions[index].y);
-	jab_int32 number_of_aps_x = jab_ap_num[enc->symbol_versions[index].x - 1];
-	jab_int32 number_of_aps_y = jab_ap_num[enc->symbol_versions[index].y - 1];
+	jab_int32 number_of_aps_x = jabAnchorCount(enc->symbol_versions[index].x - 1);
+	jab_int32 number_of_aps_y = jabAnchorCount(enc->symbol_versions[index].y - 1);
 	jab_int32 nb_modules_ap = (number_of_aps_x * number_of_aps_y - 4) * 7;
 	//number of modules for metadata
 	int nb_of_bpm = (int)log2(enc->color_number);
@@ -901,7 +901,8 @@ jab_boolean encodeMasterMetadata(jab_encode* enc)
 	jab_int32 MSK_length = 3;
 	//set master metadata variables
 	jab_int32 Nc = log2(enc->color_number) - 1;
-	jab_int32 V = ((enc->symbol_versions[0].x -1) << 5) + (enc->symbol_versions[0].y - 1);
+	jab_int32 V = enc->symbol_versions[0].x > 32 ? (512 | enc->symbol_versions[0].x)
+        : ((enc->symbol_versions[0].x - 1) << 5) + enc->symbol_versions[0].y - 1;
 	jab_int32 E1 = enc->symbols[0].wcwr[0] - 3;
 	jab_int32 E2 = enc->symbols[0].wcwr[1] - 4;
 	jab_int32 MSK = DEFAULT_MASKING_REFERENCE;
@@ -986,7 +987,8 @@ jab_boolean updateMasterMetadataPartII(jab_encode* enc, jab_int32 mask_ref)
 	jab_int32 V_length = 10;
 	jab_int32 E_length = 6;
 	jab_int32 MSK_length = 3;
-	jab_int32 V = ((enc->symbol_versions[0].x -1) << 5) + (enc->symbol_versions[0].y - 1);
+	jab_int32 V = enc->symbol_versions[0].x > 32 ? (512 | enc->symbol_versions[0].x)
+        : ((enc->symbol_versions[0].x - 1) << 5) + enc->symbol_versions[0].y - 1;
 	jab_int32 E1 = enc->symbols[0].wcwr[0] - 3;
 	jab_int32 E2 = enc->symbols[0].wcwr[1] - 4;
 	convert_dec_to_bin(V,   partII->data, 0, V_length);
@@ -1128,23 +1130,23 @@ jab_boolean createMatrix(jab_encode* enc, jab_int32 index, jab_data* ecc_encoded
 	jab_byte apx_peri_color = apn_core_color_index[Nc];
 	jab_int32 side_ver_x_index = SIZE2VERSION(enc->symbols[index].side_size.x) - 1;
 	jab_int32 side_ver_y_index = SIZE2VERSION(enc->symbols[index].side_size.y) - 1;
-    for(jab_int32 x=0; x<jab_ap_num[side_ver_x_index]; x++)
+    for(jab_int32 x=0; x<jabAnchorCount(side_ver_x_index); x++)
     {
     	jab_byte left;
         if (x%2 == 1)
             left=0;
         else
             left=1;
-        for(jab_int32 y=0; y<jab_ap_num[side_ver_y_index]; y++)
+        for(jab_int32 y=0; y<jabAnchorCount(side_ver_y_index); y++)
         {
-            jab_int32 x_offset = jab_ap_pos[side_ver_x_index][x] - 1;
-            jab_int32 y_offset = jab_ap_pos[side_ver_y_index][y] - 1;
+            jab_int32 x_offset = jabAnchor(side_ver_x_index, x);
+            jab_int32 y_offset = jabAnchor(side_ver_y_index, y);
             //left alignment patterns
             if(	left == 1
 				&& (x != 0 || y != 0)
-				&& (x != 0 || y != jab_ap_num[side_ver_y_index]-1)
-				&& (x != jab_ap_num[side_ver_x_index]-1 || y != 0)
-				&& (x != jab_ap_num[side_ver_x_index]-1 || y != jab_ap_num[side_ver_y_index]-1))
+				&& (x != 0 || y != jabAnchorCount(side_ver_y_index)-1)
+				&& (x != jabAnchorCount(side_ver_x_index)-1 || y != 0)
+				&& (x != jabAnchorCount(side_ver_x_index)-1 || y != jabAnchorCount(side_ver_y_index)-1))
             {
             	enc->symbols[index].matrix[(y_offset-1)*enc->symbols[index].side_size.x + x_offset-1]=
 				enc->symbols[index].matrix[(y_offset-1)*enc->symbols[index].side_size.x + x_offset  ]=
@@ -1165,9 +1167,9 @@ jab_boolean createMatrix(jab_encode* enc, jab_int32 index, jab_data* ecc_encoded
             //right alignment patterns
             else if(left == 0
 					&& (x != 0 || y != 0)
-					&& (x != 0 || y != jab_ap_num[side_ver_y_index]-1)
-					&& (x != jab_ap_num[side_ver_x_index]-1 || y != 0)
-					&& (x != jab_ap_num[side_ver_x_index]-1 || y != jab_ap_num[side_ver_y_index]-1))
+					&& (x != 0 || y != jabAnchorCount(side_ver_y_index)-1)
+					&& (x != jabAnchorCount(side_ver_x_index)-1 || y != 0)
+					&& (x != jabAnchorCount(side_ver_x_index)-1 || y != jabAnchorCount(side_ver_y_index)-1))
             {
             	enc->symbols[index].matrix[(y_offset-1)*enc->symbols[index].side_size.x + x_offset+1]=
 				enc->symbols[index].matrix[(y_offset-1)*enc->symbols[index].side_size.x + x_offset  ]=
@@ -2145,7 +2147,7 @@ static int byteRunBits(int n)
 
 static jab_data *encodeByteRuns(const jab_data *input)
 {
-    if (input->length < 1 || input->length > 2*BYTE_RUN) return NULL;
+    if (input->length < 1 || input->length > 512*512) return NULL;
     int length = byteRunBits(input->length);
     jab_data *result = malloc(sizeof(jab_data) + length);
     if (!result) return NULL;
@@ -2187,6 +2189,12 @@ jab_int32 generateJABCode(jab_encode* enc, jab_data* data)
     }
 
     if (enc->color_number > 8 && enc->symbol_number > 1) return 4;
+    if (enc->symbol_versions[0].x < 0 || enc->symbol_versions[0].y < 0 ||
+        enc->symbol_versions[0].x > JAB_MAX_VERSION || enc->symbol_versions[0].y > JAB_MAX_VERSION)
+        return 3;
+    if ((enc->symbol_versions[0].x > 32 || enc->symbol_versions[0].y > 32) &&
+        (enc->symbol_number != 1 || enc->symbol_versions[0].x != enc->symbol_versions[0].y))
+        return 3;
     //initialize symbols and set metadata in symbols
     if(!InitSymbols(enc))
 		return 3;

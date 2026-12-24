@@ -127,7 +127,7 @@
                       </StackPanel>
                       <StackPanel Grid.Column="1" Margin="9,0">
                         <TextBlock Text="{Binding [Grid]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
-                        <ComboBox SelectedIndex="{Binding Version}" ItemsSource="{Binding Matrices}" HorizontalAlignment="Stretch"/>
+                        <ComboBox SelectedIndex="{Binding Version}" ItemsSource="{Binding Matrices}" MaxDropDownHeight="360" HorizontalAlignment="Stretch"/>
                       </StackPanel>
                       <StackPanel Grid.Column="2">
                         <TextBlock Text="{Binding [Ecc]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>

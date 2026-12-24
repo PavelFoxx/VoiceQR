@@ -84,6 +84,7 @@ extern jab_perspective_transform* perspectiveTransform( jab_float x0, jab_float 
 														jab_float x2p, jab_float y2p,
 														jab_float x3p, jab_float y3p);
 extern void warpPoints(jab_perspective_transform* pt, jab_point* points, jab_int32 length);
+extern jab_bitmap* samplePrimary(jab_bitmap*, jab_perspective_transform*, jab_vector2d);
 extern jab_bitmap* sampleSymbol(jab_bitmap* bitmap, jab_perspective_transform* pt, jab_vector2d side_size);
 extern jab_bitmap* sampleCrossArea(jab_bitmap* bitmap, jab_perspective_transform* pt);
 

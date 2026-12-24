@@ -37,7 +37,10 @@ fun CameraSurface(model: VoiceModel) {
         }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var torch by remember { mutableStateOf(false) }
-    DisposableEffect(owner, view) {
+    var highResolution by remember { mutableStateOf(false) }
+    var allowHd by remember { mutableStateOf(true) }
+    val hd = highResolution
+    DisposableEffect(owner, view, hd) {
         val executor = Executors.newSingleThreadExecutor()
         val future = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
@@ -54,19 +57,21 @@ fun CameraSurface(model: VoiceModel) {
                         preview.setSurfaceProvider(view.surfaceProvider)
                         val frames =
                             ImageAnalysis.Builder()
-                                .setTargetResolution(Size(1600, 1200))
+                                .setTargetResolution(if (hd) Size(2880, 2160) else Size(1920, 1440))
                                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                 .build()
                         analysis = frames
                         val reader = FrameReader()
+                        val stream = SystemClock.elapsedRealtimeNanos()
+                        val interval = if (hd) 150L else 85L
                         var last = 0L
                         frames.setAnalyzer(executor) { frame ->
                             try {
                                 val now = SystemClock.elapsedRealtime()
-                                if (now - last >= 180 && model.canCapture()) {
+                                if (now - last >= interval && model.canCapture()) {
                                     last = now
-                                    model.submitFrame(reader.read(frame))
+                                    model.submitFrame(reader.read(frame), stream)
                                 }
                             } catch (_: Exception) {
                                 view.post { if (!disposed) model.status = -12 }
@@ -80,6 +85,7 @@ fun CameraSurface(model: VoiceModel) {
                             else CameraSelector.DEFAULT_FRONT_CAMERA
                         val bound = service.bindToLifecycle(owner, lens, preview, frames)
                         camera = bound
+                        if (torch) bound.cameraControl.enableTorch(true)
                         view.setOnTouchListener { _, event ->
                             if (event.action == MotionEvent.ACTION_UP) {
                                 val point = view.meteringPointFactory.createPoint(event.x, event.y)
@@ -93,7 +99,12 @@ fun CameraSurface(model: VoiceModel) {
                             true
                         }
                     } catch (_: Exception) {
-                        model.status = -12
+                        if (hd) {
+                            // Some devices cannot bind preview and a high-resolution
+                            // analysis stream together. Retry the normal configuration.
+                            allowHd = false
+                            highResolution = false
+                        } else model.status = -12
                     }
             },
             ContextCompat.getMainExecutor(context),
@@ -108,6 +119,14 @@ fun CameraSurface(model: VoiceModel) {
     }
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        if (allowHd) {
+            FilledTonalButton(
+                onClick = { highResolution = !hd },
+                modifier = Modifier.align(Alignment.TopCenter).padding(6.dp),
+            ) {
+                Text(if (hd) model.t("HD включён", "HD on") else model.t("Включить HD", "Enable HD"))
+            }
+        }
         if (camera?.cameraInfo?.hasFlashUnit() == true) {
             FilledTonalButton(
                 onClick = {

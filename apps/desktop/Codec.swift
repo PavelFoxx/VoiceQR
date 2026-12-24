@@ -42,7 +42,8 @@ struct Plan {
   var rate: Int, version: Int, capacity: Int, header: Int, audio: Int, parts: Int, samples: Int
   var total: Int { audio + header }
   var fits: Bool { total <= capacity || (parts > 1 && parts <= 128) }
-  var side: Int { version * 4 + 17 }
+  var side: Int { version == 124 ? 512 : version * 4 + 17 }
+  var pitch: Int { version > 32 ? 4 : 8 }
   var cm: Double { ceil(Double(side + 8) * 0.85) / 10 }
   var limit: Double { Double(vq_max_samples(Int32(rate), Int32(capacity - header))) / 8000 }
   var fill: Double {
@@ -118,10 +119,10 @@ struct Compressed {
 struct Symbol {
   let cg: CGImage, png: Data, modules: Int, rgb: [UInt8], packet: [UInt8]
   init(_ payload: [UInt8], _ cfg: Settings, _ plan: Plan, _ en: Bool) throws {
-    let width = (plan.side + 8) * 8
+    let width = (plan.side + 8) * plan.pitch
     var px = [UInt8](repeating: 0, count: width * width * 4)
     let w = vq_symbol(
-      payload, Int32(payload.count), Int32(cfg.colors), Int32(plan.version), Int32(cfg.ecc), 8, &px,
+      payload, Int32(payload.count), Int32(cfg.colors), Int32(plan.version), Int32(cfg.ecc), Int32(plan.pitch), &px,
       Int32(width * width * 4))
     let err = Problem(
       en
@@ -136,10 +137,10 @@ struct Symbol {
       let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
       data.count > 0
     else { throw err }
-    try self.init(data, width: width)
+    try self.init(data, width: width, pitch: plan.pitch)
     if packet != payload { throw err }
   }
-  init(_ data: Data, width: Int) throws {
+  init(_ data: Data, width: Int, pitch: Int) throws {
     let w = Int32(width)
     let err = Problem("PNG · VoiceQR")
     guard let stored = NSBitmapImageRep(data: data)?.cgImage, stored.width == width,
@@ -163,10 +164,10 @@ struct Symbol {
     packet = Array(result.prefix(Int(n)))
     cg = stored
     png = data
-    modules = width / 8
+    modules = width / pitch
     var matrix = [UInt8]()
-    for y in stride(from: 4, to: width, by: 8) {
-      for x in stride(from: 4, to: width, by: 8) {
+    for y in stride(from: pitch / 2, to: width, by: pitch) {
+      for x in stride(from: pitch / 2, to: width, by: pitch) {
         let i = (y * width + x) * 4
         matrix += px[i..<i + 3]
       }
@@ -202,7 +203,7 @@ func savedSymbols(_ folder: URL, _ plan: Plan, _ packet: Compressed) throws -> [
   let symbols = try (1...plan.parts).map { index in
     let png = try Data(
       contentsOf: folder.appendingPathComponent(String(format: "code-%03d.png", index)))
-    return try Symbol(png, width: (plan.side + 8) * 8)
+    return try Symbol(png, width: (plan.side + 8) * plan.pitch, pitch: plan.pitch)
   }
   let bytes = symbols.flatMap { $0.packet }
   if plan.parts == 1 {
