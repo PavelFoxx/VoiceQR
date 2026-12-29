@@ -55,17 +55,22 @@ internal sealed record Settings
 
 internal sealed record Plan(int Mode, int Version, int Capacity, int Audio, int Header, int Samples, int Parts, int SampleRate)
 {
+    const int PartHeader = 28;
+    public const int MaxParts = 128;
     public int Total => Audio + Header;
+    public int PayloadCapacity => Parts == 1 ? Capacity : (Capacity - PartHeader) * Math.Min(Parts, MaxParts);
     public const int MaxVersion = 124;
     public static int CellsAt(int v) => v == MaxVersion ? 512 : 17 + 4 * v;
     public static int PitchAt(int v) => v <= 32 ? 8 : 4;
     public int Cells => CellsAt(Version);
     public int Pitch => PitchAt(Version);
     public double Cm => Math.Ceiling((Cells + 8) * 0.85) / 10;
-    public double Fill => (Total + (Parts > 1 ? Parts * 28 : 0)) * 100.0 / Math.Max(1, Capacity * Parts);
+    public double Fill => Fits
+        ? (Total + (Parts > 1 ? Parts * PartHeader : 0)) * 100.0 / Math.Max(1, Capacity * Parts)
+        : 100;
     public double Seconds => Samples / (double)SampleRate;
     public double Limit => Core.vq_max_samples(Mode, Capacity - Header) / (double)SampleRate;
-    public bool Fits => Total <= Capacity || Parts is >= 2 and <= 128;
+    public bool Fits => Parts is >= 1 and <= MaxParts && Total <= PayloadCapacity;
 
     public static Plan Choose(Settings s, int samples)
     {
@@ -81,8 +86,9 @@ internal sealed record Plan(int Mode, int Version, int Capacity, int Audio, int 
         if (audio < 1) throw new InvalidDataException("Audio");
         if (s.Version == 0)
             version = Enumerable.Range(1, 32).FirstOrDefault(v => CapacityAt(v) >= header + audio, 32);
-        int count = s.Series && header + audio > max && max > 28
-            ? (header + audio + max - 29) / (max - 28) : 1;
+        int payload = max - PartHeader;
+        int count = s.Series && header + audio > max && payload > 0
+            ? (header + audio + payload - 1) / payload : 1;
         return new(mode, version, CapacityAt(version), audio, header, samples, count,
             s.Opus ? VoiceQR.Audio.Rate : 8000);
     }
@@ -91,6 +97,24 @@ internal sealed record Plan(int Mode, int Version, int Capacity, int Audio, int 
 internal sealed record Preview(Settings Options, Plan Plan, short[] Original, short[] Restored, byte[] Data);
 internal sealed record Symbol(byte[] Payload, byte[] Png, int Pitch)
 {
+    // Read one palette entry per cell, including the four-cell paper margin.
+    // Preview zoom, display calibration and printer DPI cannot change the grid.
+    public (int Side, int[] Colors) Modules()
+    {
+        var image = Image;
+        int width = image.PixelWidth, side = width / Pitch;
+        var colors = new int[side * side];
+        var row = new int[width];
+        for (int y = 0; y < side; y++)
+        {
+            image.CopyPixels(new System.Windows.Int32Rect(0, y * Pitch + Pitch / 2, width, 1),
+                             row, width * 4, 0);
+            for (int x = 0; x < side; x++)
+                colors[y * side + x] = row[x * Pitch + Pitch / 2] & 0xFFFFFF;
+        }
+        return (side, colors);
+    }
+
     // Keep only compressed pages for a long series of images.
     WeakReference<BitmapSource>? cached;
     public BitmapSource Image

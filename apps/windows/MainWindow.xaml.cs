@@ -205,7 +205,17 @@ public partial class MainWindow : Window
                     menu.IsOpen = true;
                     break;
                 case "Copy": if (model.Code != null) Clipboard.SetImage(model.Code); break;
-                case "Print": Export.Print(model.Symbols, model.Preview!, model.Cm, model.FileTitle); break;
+                case "ICC":
+                    var profile = new OpenFileDialog
+                    {
+                        Title = model["ChooseICC"],
+                        Filter = "CMYK ICC / ICM|*.icc;*.icm",
+                        CheckFileExists = true
+                    };
+                    if (profile.ShowDialog(this) == true) model.SetProfile(profile.FileName);
+                    break;
+                case "ClearICC": model.SetProfile(null); break;
+                case "Print": Export.Print(model.Symbols, model.Preview!, model.Cm, model.FileTitle, model.Inks()); break;
                 default: await SaveFile(action); break;
             }
         }
@@ -231,9 +241,10 @@ public partial class MainWindow : Window
             }
             return;
         }
-        if (type is not ("Sheet" or "PNG" or "SVG" or "PDF" or "Wav" or "Opus")) return;
+        if (type is not ("Sheet" or "PNG" or "SVG" or "TIFF" or "PDF" or "Wav" or "Opus")) return;
         string ext = type == "Sheet" ? "png" : type.ToLowerInvariant();
-        if (model.Many && type is "PNG" or "SVG") stem += $"-{model.Selected + 1:000}";
+        if (model.Cmyk && type is ("TIFF" or "PDF")) stem += "-CMYK";
+        if (model.Many && type is ("PNG" or "SVG" or "TIFF")) stem += $"-{model.Selected + 1:000}";
         if (type == "Sheet") stem += "-sheet";
         var dialog = new SaveFileDialog { FileName = stem + "." + ext, Filter = $"{ext.ToUpperInvariant()}|*.{ext}", DefaultExt = ext, AddExtension = true };
         if (dialog.ShowDialog(this) != true) return;
@@ -244,7 +255,18 @@ public partial class MainWindow : Window
             case "Opus": if (preview?.Options.Opus == true) File.WriteAllBytes(path, preview.Data); break;
             case "PNG": File.WriteAllBytes(path, symbols[model.Selected].Png); break;
             case "SVG": File.WriteAllText(path, Export.Svg(symbols[model.Selected], model.Cm)); break;
-            case "PDF": Export.Pdf(path, symbols, preview!, model.Cm, model.FileTitle); break;
+            case "PDF":
+            case "TIFF":
+                var inks = model.Inks();
+                var cm = model.Cm;
+                var title = model.FileTitle;
+                int index = model.Selected;
+                await model.Run(() => Task.Run(() =>
+                {
+                    if (type == "PDF") Export.Pdf(path, symbols, preview!, cm, title, inks);
+                    else if (inks != null) Export.Tiff(path, symbols[index], cm, inks);
+                }));
+                break;
             case "Sheet":
                 await model.Run(async () => File.WriteAllBytes(path, await Task.Run(() => Core.Sheet(symbols, preview!))));
                 break;

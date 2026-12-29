@@ -24,9 +24,9 @@
         </StackPanel>
       </DockPanel>
       <ProgressBar DockPanel.Dock="Bottom" Margin="0,6,0,0" Height="3" IsIndeterminate="True" Visibility="{Binding Busy,Converter={StaticResource Visible}}"/>
-      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" PanningMode="Both">
-        <Grid MinWidth="919" Margin="1,0,5,2">
-          <Grid.ColumnDefinitions><ColumnDefinition Width="1.25*" MinWidth="490"/><ColumnDefinition Width="17"/><ColumnDefinition Width="*" MinWidth="412"/></Grid.ColumnDefinitions>
+      <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
+        <Grid Margin="1,0,5,2">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="17"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
           <StackPanel>
             <Border Style="{StaticResource Card}">
               <StackPanel>
@@ -116,22 +116,22 @@
                   <CheckBox Content="{Binding [Silence]}" IsChecked="{Binding Silence}"/>
                 </WrapPanel>
                 <Expander Header="{Binding [Advanced]}" HorizontalContentAlignment="Stretch" x:Name="Advanced">
-                  <StackPanel Margin="5,5,5,8">
+                  <StackPanel Margin="0,5,0,8">
                     <CheckBox IsChecked="{Binding Metadata}" Content="{Binding [Meta]}"/>
                     <CheckBox IsChecked="{Binding Series}" Content="{Binding [Series]}"/>
                     <Grid Margin="0,8,0,0">
-                      <Grid.ColumnDefinitions><ColumnDefinition Width="85"/><ColumnDefinition/><ColumnDefinition Width="110"/></Grid.ColumnDefinitions>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="70"/><ColumnDefinition/><ColumnDefinition Width="90"/></Grid.ColumnDefinitions>
                       <StackPanel>
                         <TextBlock Text="{Binding [Colors]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
-                        <ComboBox ItemsSource="{Binding Palettes}" SelectedIndex="{Binding ColorIndex}" HorizontalAlignment="Stretch"/>
+                        <ComboBox FontSize="13" Padding="4,0" VerticalContentAlignment="Center" ItemsSource="{Binding Palettes}" SelectedIndex="{Binding ColorIndex}" HorizontalAlignment="Stretch"/>
                       </StackPanel>
-                      <StackPanel Grid.Column="1" Margin="9,0">
+                      <StackPanel Grid.Column="1" Margin="5,0">
                         <TextBlock Text="{Binding [Grid]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
-                        <ComboBox SelectedIndex="{Binding Version}" ItemsSource="{Binding Matrices}" MaxDropDownHeight="360" HorizontalAlignment="Stretch"/>
+                        <ComboBox SelectedIndex="{Binding Version}" ItemsSource="{Binding Matrices}" Padding="4,0" VerticalContentAlignment="Center" FontSize="13" MaxDropDownHeight="360" HorizontalAlignment="Stretch"/>
                       </StackPanel>
                       <StackPanel Grid.Column="2">
                         <TextBlock Text="{Binding [Ecc]}" Style="{StaticResource Note}" Margin="0,0,0,5"/>
-                        <ComboBox SelectedIndex="{Binding EccIndex}" ItemsSource="{Binding EccLevels}" HorizontalAlignment="Stretch"/>
+                        <ComboBox FontSize="13" Padding="4,0" VerticalContentAlignment="Center" SelectedIndex="{Binding EccIndex}" ItemsSource="{Binding EccLevels}" HorizontalAlignment="Stretch"/>
                       </StackPanel>
                     </Grid>
                     <TextBlock Text="{Binding PaletteHint}" Style="{StaticResource Note}" TextWrapping="Wrap" Margin="0,8,0,0"/>
@@ -166,14 +166,24 @@
                   <Button Tag="Next" Style="{StaticResource Quiet}" Content="›" FontSize="18"/>
                 </StackPanel>
                 <DockPanel><TextBlock DockPanel.Dock="Right" FontWeight="SemiBold" Text="{Binding FillLabel}"/><TextBlock Text="{Binding [Fill]}" Style="{StaticResource Note}"/></DockPanel>
-                <ProgressBar Margin="0,7,0,10" Height="6" Foreground="{DynamicResource Accent}" Value="{Binding Fill,Mode=OneWay}"/>
+                <ProgressBar Margin="0,7,0,10" Height="6" Minimum="0" Maximum="100" Value="{Binding Fill,Mode=OneWay}">
+                  <ProgressBar.Style>
+                    <Style TargetType="ProgressBar">
+                      <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Over}" Value="True"><Setter Property="Foreground" Value="#EA892B"/></DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </ProgressBar.Style>
+                </ProgressBar>
                 <ItemsControl ItemsSource="{Binding Statistics}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                      <DockPanel LastChildFill="False" Margin="0,3">
-                        <TextBlock Text="{Binding Key}" Style="{StaticResource Note}"/>
-                        <TextBlock Text="{Binding Value}" DockPanel.Dock="Right" FontSize="13" FontWeight="SemiBold"/>
-                      </DockPanel>
+                      <Grid Margin="0,3">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Key}" Style="{StaticResource Note}" Margin="0,0,8,0"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Value}" TextAlignment="Right" TextWrapping="Wrap" FontSize="13" FontWeight="SemiBold"/>
+                      </Grid>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
@@ -191,7 +201,33 @@
                   </TextBlock>
                   <Slider Minimum="3" Maximum="20" TickFrequency=".5" IsSnapToTickEnabled="True" Value="{Binding Cm}" VerticalAlignment="Center" Margin="11,0"/>
                 </DockPanel>
-                <DockPanel Margin="0,12,0,0">
+                <Grid Margin="0,12,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.35*" MinWidth="100"/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
+                  </Grid.ColumnDefinitions>
+                  <ComboBox SelectedIndex="{Binding PrintMode}" Margin="0,0,5,0" VerticalContentAlignment="Center"
+                            ToolTip="{Binding [ColorMode]}" AutomationProperties.Name="{Binding [ColorMode]}">
+                    <ComboBoxItem Content="CMYK"/>
+                    <ComboBoxItem Content="RGB"/>
+                  </ComboBox>
+                  <Button Grid.Column="1" Tag="ICC" Style="{StaticResource Quiet}" Padding="4,0" Content="ICC…" Margin="0,0,5,0"
+                          ToolTip="{Binding [ChooseICC]}" IsEnabled="{Binding Cmyk}"/>
+                  <Grid Grid.Column="2" IsEnabled="{Binding Cmyk}">
+                    <Button Tag="TIFF" Style="{StaticResource Quiet}" Padding="4,0" Content="TIFF" Margin="0,0,5,0"
+                            ToolTip="{Binding [PrintTiff]}" IsEnabled="{Binding Generated}"/>
+                  </Grid>
+                  <Button Grid.Column="3" Tag="PDF" Style="{StaticResource Quiet}" Padding="4,0" Content="PDF"
+                          ToolTip="{Binding [PrintPdf]}" IsEnabled="{Binding Generated}"/>
+                </Grid>
+                <DockPanel Margin="0,8,0,0">
+                  <Button DockPanel.Dock="Right" Tag="ClearICC" Style="{StaticResource Quiet}" Padding="8,0" Height="25" Content="×"
+                          ToolTip="{Binding [ClearICC]}" AutomationProperties.Name="{Binding [ClearICC]}"
+                          Visibility="{Binding CanResetProfile,Converter={StaticResource Visible}}"/>
+                  <TextBlock Text="{Binding ProfileLabel}" Style="{StaticResource Note}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ProfileLabel}"/>
+                </DockPanel>
+                <TextBlock Style="{StaticResource Note}" TextWrapping="Wrap" Text="{Binding PrintAdvice}" Margin="0,3,0,0"/>
+                <Separator Margin="0,12,0,10"/>
+                <DockPanel>
                   <Button x:Name="MoreButton" DockPanel.Dock="Right" Tag="More" Content="{Binding [More]}" Style="{StaticResource Quiet}" Margin="5,0,0,0">
                     <Button.ContextMenu><ContextMenu>
                       <MenuItem Tag="Wav" Header="{Binding [Wav]}" Click="MenuClick" IsEnabled="{Binding HasAudio}"/>
@@ -202,10 +238,9 @@
                       <MenuItem Tag="CopyNote" Header="{Binding [CopyNote]}" Click="MenuClick" IsEnabled="{Binding CanCreate}"/>
                     </ContextMenu></Button.ContextMenu>
                   </Button>
-                  <UniformGrid Rows="1" Columns="4" IsEnabled="{Binding Generated}">
+                  <UniformGrid Rows="1" Columns="3" IsEnabled="{Binding Generated}">
                     <Button Tag="PNG" Content="PNG" Style="{StaticResource Quiet}" Margin="0,0,5,0"/>
                     <Button Tag="SVG" Content="SVG" Style="{StaticResource Quiet}" Margin="0,0,5,0"/>
-                    <Button Tag="PDF" Content="PDF" Style="{StaticResource Quiet}" Margin="0,0,5,0"/>
                     <Button Tag="Copy" FontFamily="Segoe MDL2 Assets" Content="&#xE8C8;" Style="{StaticResource Quiet}" ToolTip="{Binding [Copy]}"/>
                   </UniformGrid>
                 </DockPanel>

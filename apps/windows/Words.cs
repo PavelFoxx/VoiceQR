@@ -12,11 +12,14 @@ internal sealed partial class Studio
         try
         {
             if (!File.Exists(Prefs)) return;
-            var flags = File.ReadAllText(Prefs);
+            var lines = File.ReadAllLines(Prefs);
+            var flags = lines.FirstOrDefault()?.Split(' ') ?? [];
             English = flags.Contains("en");
             Dark = flags.Contains("dark");
+            printMode = flags.Contains("rgb") ? 1 : 0;
+            profilePath = lines.ElementAtOrDefault(1);
         }
-        catch (IOException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
     public void Switch(bool language)
     {
@@ -28,9 +31,61 @@ internal sealed partial class Studio
         }
         else Dark = !Dark;
         Change();
-        Directory.CreateDirectory(Library.Root);
-        File.WriteAllText(Prefs, (English ? "en" : "ru") + (Dark ? " dark" : " light"));
+        SavePreferences();
     }
+
+    void SavePreferences()
+    {
+        try
+        {
+            Directory.CreateDirectory(Library.Root);
+            var flags = (English ? "en" : "ru") + (Dark ? " dark" : " light") + (Cmyk ? " cmyk" : " rgb");
+            File.WriteAllLines(Prefs, [flags, profilePath ?? ""]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            OnError?.Invoke(ex);
+        }
+    }
+
+    // Printing is a device preference. Changing inks must not invalidate
+    // generated symbols or require re-encoding a saved voice note.
+    int printMode;
+    string? profilePath;
+    public int PrintMode
+    {
+        get => printMode;
+        set
+        {
+            if (value is not (0 or 1) || value == printMode) return;
+            printMode = value;
+            Change(nameof(PrintMode), nameof(Cmyk), nameof(ProfileLabel), nameof(CanResetProfile), nameof(PrintAdvice));
+            SavePreferences();
+        }
+    }
+    public bool Cmyk => printMode == 0;
+    public bool CanResetProfile => Cmyk && !string.IsNullOrEmpty(profilePath);
+    public string ProfileLabel => !Cmyk ? this["ScreenColors"] : CanResetProfile
+        ? "ICC · " + Path.GetFileName(profilePath) : this["ProcessColors"];
+    public string PrintAdvice => settings.Colors > 8 ? this["DensePaper"] : this["PaperHint"];
+    public void SetProfile(string? path)
+    {
+        if (path != null) _ = LoadInks(path);
+        profilePath = path;
+        Change(nameof(ProfileLabel), nameof(CanResetProfile));
+        SavePreferences();
+    }
+
+    PrintColors LoadInks(string? path)
+    {
+        try { return new PrintColors(path); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            throw new InvalidOperationException(this["IccError"] + "\n" + ex.Message);
+        }
+    }
+
+    public PrintColors? Inks() => Cmyk ? LoadInks(profilePath) : null;
 
     public string this[string key] => Text.TryGetValue(key, out var item) ? (English ? item.En : item.Ru) : key;
 
@@ -88,12 +143,17 @@ internal sealed partial class Studio
         ["CopyNote"] = ("Сохранить копию", "Save a copy"),
         ["Wait"] = ("Обработка…", "Processing…"),
         ["Code"] = ("Цветной код", "Color code"),
-        ["Verified"] = ("Код проверен", "Code verified"),
+        ["Verified"] = ("PNG проверен", "PNG verified"),
         ["Empty"] = ("Здесь появится код", "Code preview"),
-        ["TooLong"] = ("Запись не помещается. Сократите её или включите серию в параметрах кода.", "The note is too long. Trim it or enable a series in Code settings."),
+        ["TooLong"] = ("Не хватает {0:N0} Б. Сократите запись, увеличьте матрицу или включите серию в параметрах кода.",
+                       "Over capacity by {0:N0} B. Trim the recording, enlarge the matrix or enable a series in Code settings."),
+        ["SmallCode"] = ("Не хватает {0:N0} Б. Увеличьте матрицу или сократите запись.",
+                         "Over capacity by {0:N0} B. Enlarge the matrix or trim the recording."),
+        ["SeriesTooLong"] = ("Даже для серии из {1} кодов не хватает {0:N0} Б. Увеличьте матрицу или сократите запись.",
+                             "The recording exceeds the {1}-code limit by {0:N0} B. Enlarge the matrix or trim the recording."),
         ["Fill"] = ("Заполнение", "Capacity used"),
         ["Matrix"] = ("Матрица", "Matrix"),
-        ["Duration"] = ("Длина / максимум в коде", "Length / single limit"),
+        ["Duration"] = ("Длина / лимит кода", "Length / code limit"),
         ["Original"] = ("Оригинал / сжатие", "Original / ratio"),
         ["Packed"] = ("Аудио + заголовок", "Audio + header"),
         ["Size"] = ("Данные / ёмкость", "Data / capacity"),
@@ -102,6 +162,16 @@ internal sealed partial class Studio
         ["B"] = ("Б", "B"),
         ["s"] = ("с", "s"),
         ["cm"] = ("см", "cm"),
+        ["ColorMode"] = ("Цвет для PDF и печати", "PDF and print colors"),
+        ["ProcessColors"] = ("Без ICC · чёрный только K, белый без краски", "No ICC · K-only black, unprinted white"),
+        ["ScreenColors"] = ("PDF и печать в RGB. Для TIFF выберите CMYK.", "RGB PDF and printing. Select CMYK for TIFF."),
+        ["PaperHint"] = ("Печатайте в масштабе 100 %. PNG, SVG и копия остаются в RGB.", "Print at 100%. PNG, SVG and clipboard stay RGB."),
+        ["DensePaper"] = ("Для бумаги надёжнее 4 или 8 цветов. Печатайте в масштабе 100 %.", "For paper, prefer 4 or 8 colors. Print at 100%."),
+        ["ChooseICC"] = ("Выбрать профиль CMYK для принтера и бумаги", "Choose a CMYK profile for the printer and paper"),
+        ["ClearICC"] = ("Убрать профиль", "Remove profile"),
+        ["IccError"] = ("Не удалось использовать профиль. Выберите выходной CMYK-профиль ICC/ICM для вашей бумаги или уберите профиль.", "Cannot use this profile. Choose a CMYK output ICC/ICM profile for your paper or remove the profile."),
+        ["PrintTiff"] = ("Текущий код в CMYK, без подписей, от 300 точек на дюйм", "Current code in CMYK, without captions, at least 300 dpi"),
+        ["PrintPdf"] = ("PDF формата A4 в выбранном цветовом режиме. Включает всю серию.", "A4 PDF in the selected color mode. Includes all parts."),
         ["Print"] = ("Печать", "Print"),
         ["Copy"] = ("Копировать", "Copy image"),
         ["More"] = ("Ещё", "More"),

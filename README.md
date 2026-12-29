@@ -9,9 +9,15 @@
 
 **Вся запись хранится в изображении.** После установки приложения работают без интернета, регистрации и облачного хранилища.
 
-## VoiceQR 1.7 для Android и Windows
+## VoiceQR 1.7.2 для Android и Windows
 
-[Скачать весь выпуск](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-1.7.0.zip) · [Android Player](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Player.apk) · [Windows Studio](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Studio-Windows-x64.zip)
+[Скачать весь выпуск](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.2/VoiceQR-1.7.2.zip) · [Android Player](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.2/VoiceQR-Player.apk) · [Windows Studio](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.2/VoiceQR-Studio-Windows-x64.zip)
+
+**Что изменилось в 1.7.2**
+
+- В Android Player можно снова нажать Play после окончания записи. Сохранять её в историю для повтора больше не нужно.
+- В Windows Studio при переполнении шкала остаётся в пределах окна. Предупреждение показывает, сколько байтов не хватает для одного кода или серии.
+- В блоке **A4** можно сохранить PDF или TIFF в CMYK и встроить ICC-профиль типографии.
 
 **Съёмка на телефон.** Оставьте в кадре все углы и белую рамку. Коснитесь кода для фокусировки. Player сначала пробует прочитать один кадр. Если данных недостаточно, он может объединить до пяти кадров одного кода. При съёмке 128 и 256 цветов держите телефон ровно и уберите отражения. Если ячейки мелкие, нажмите «Включить HD». Запрашиваемое разрешение зависит от возможностей камеры.
 
@@ -75,22 +81,30 @@ AMR-NB передаёт речь в телефонной полосе часто
 
 В Windows Studio в разделе «Сжатие и код» выберите аудиокодек для JAB Code — **Codec2**, **AMR-NB** или **Opus**. В режиме «Авто» Studio выбирает самый высокий битрейт выбранного кодека, который помещается в одну картинку. Если места мало даже на минимальном битрейте, сократите запись или включите серию. Старые заметки открываются с настройками JAB Code и Codec2.
 
-- Для печати используйте PDF или SVG. Передавайте оригинальный PNG без сжатия. Изменение размера и сжатие картинки могут повредить данные.
+- Для экрана передавайте оригинальный PNG без сжатия. Изменение размера и сжатие картинки могут повредить данные.
 - Opus работает с монофоническим звуком 48 кГц при 4–6 кбит/с с шагом 0,5 кбит/с, а также при 8, 12, 16, 24 или 32 кбит/с. Codec2 экономит место. В меню «Ещё» можно сохранить отдельный файл Opus.
 - На Android наведите камеру на JAB Code или выберите «Открыть изображение». Player автоматически определит кодек. Для серии отсканируйте все части в любом порядке.
 
-## Скачать VoiceQR 1.7
+## Печать в CMYK в Windows Studio 1.7.2
+
+В блоке **A4** выберите **CMYK** и задайте сторону кода с белой рамкой. **PDF** сохранит всю серию, по одной части на страницу. **TIFF** сохранит текущий код без подписей для размещения в макете. В обоих форматах ячейки состоят из целого числа пикселей с итоговым разрешением не ниже 300 точек на дюйм. В режиме RGB остаются доступны обычный PDF и прямая печать. PNG, SVG и буфер обмена всегда используют RGB.
+
+Если типография дала выходной CMYK-профиль для вашего принтера и бумаги, загрузите файл `.icc` или `.icm` кнопкой **ICC…**. Studio встроит профиль в PDF и TIFF. Чтобы вернуться к прямому заданию красок, нажмите **×** рядом с именем профиля. Белые ячейки остаются без краски, чёрные используют только канал K.
+
+Для первого оттиска попробуйте 4 или 8 цветов, 15 см и масштаб 100 %. Драйвер печати может повторно пересчитать цвета. Для сохранения значений CMYK передавайте в типографию готовый PDF или TIFF и согласуйте настройки цветопередачи. Сканирование зависит от бумаги, принтера, освещения и размера ячеек. Перед тиражом проверьте оттиск телефоном.
+
+## Скачать VoiceQR 1.7.2
 
 | Приложение или материалы | Скачать |
 | --- | --- |
-| Studio для Windows 10 и 11, x64 | [ZIP для Windows](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Studio-Windows-x64.zip) |
-| Player для Android 8 и новее, arm64-v8a и x86_64 | [Основной APK](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Player.apk) · [APK для параллельной установки](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-Player-parallel.apk) |
-| Одна голосовая запись в семи палитрах | [Семь PNG](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-JAB-Palettes.zip) |
-| Все файлы выпуска | [Полный пакет 1.7](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/VoiceQR-1.7.0.zip) · [Контрольные суммы](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.0/SHA256SUMS.txt) |
+| Studio для Windows 10 и 11, x64 | [ZIP для Windows](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.2/VoiceQR-Studio-Windows-x64.zip) |
+| Player для Android 8 и новее, arm64-v8a и x86_64 | [Основной APK](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.2/VoiceQR-Player.apk) · [APK для параллельной установки](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.2/VoiceQR-Player-parallel.apk) |
+| Одна голосовая запись в семи палитрах | [Семь PNG](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.2/VoiceQR-JAB-Palettes.zip) |
+| Все файлы выпуска | [Полный пакет 1.7.2](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.2/VoiceQR-1.7.2.zip) · [Контрольные суммы](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.7.2/SHA256SUMS.txt) |
 
 **На Windows** распакуйте всю папку и запустите `VoiceQR Studio.exe`. Оставьте обе DLL рядом с ним.
 
-**На Android** откройте APK в файловом менеджере. Для обновления выберите тот же вариант Player, который установлен сейчас. Основной и параллельный варианты имеют отдельные истории. Чтобы сохранить доступ к кодам других форматов из [выпуска 1.5](https://github.com/PavelFoxx/VoiceQR/releases/tag/v1.5.0), оставьте старую версию и установите 1.7 рядом с ней. В версии 1.7 поддерживается только JAB Code.
+**На Android** откройте APK в файловом менеджере. Для обновления выберите тот же вариант Player, который установлен сейчас. Основной и параллельный варианты имеют отдельные истории. Чтобы сохранить доступ к кодам других форматов из [выпуска 1.5](https://github.com/PavelFoxx/VoiceQR/releases/tag/v1.5.0), оставьте старую версию и установите параллельный Player 1.7.2 рядом с ней. В версии 1.7.2 поддерживается только JAB Code.
 
 **Для Mac с процессором Intel** доступна [Studio 1.0 для macOS 14 и новее](https://github.com/PavelFoxx/VoiceQR/releases/download/v1.0.0/VoiceQR-Studio-macOS-Intel.zip). Новые палитры в эту сборку не входят.
 
@@ -125,4 +139,4 @@ AMR-NB передаёт речь в телефонной полосе часто
 
 ---
 
-[О выпуске 1.7](https://github.com/PavelFoxx/VoiceQR/releases/tag/v1.7.0) · [Что проверено](docs/RESULTS.md) · [Лицензии компонентов](docs/DEPENDENCIES.md) · [Сборка из исходников](docs/BUILDING.md)
+[О выпуске 1.7.2](https://github.com/PavelFoxx/VoiceQR/releases/tag/v1.7.2) · [Что проверено](docs/RESULTS.md) · [Лицензии компонентов](docs/DEPENDENCIES.md) · [Сборка из исходников](docs/BUILDING.md)

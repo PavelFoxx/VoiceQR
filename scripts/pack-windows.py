@@ -7,8 +7,8 @@ import zipfile
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
-artifacts = Path("artifacts")
-artifacts.mkdir(exist_ok=True)
+artifacts = Path(os.environ.get("VOICEQR_ARTIFACTS", "artifacts"))
+artifacts.mkdir(parents=True, exist_ok=True)
 win = Path(".work/win")
 nuget = win / "nuget"
 prefix = "VoiceQR Studio/"

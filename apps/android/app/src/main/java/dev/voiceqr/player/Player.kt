@@ -58,6 +58,7 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
     private var pcm = ByteArray(0)
     private var track: AudioTrack? = null
     private var ticker: Job? = null
+    private var startSample = 0
     private val storage = File(app.filesDir, "notes")
     private val scanner = ScanClient(app)
     private val series = Series()
@@ -345,46 +346,60 @@ class VoiceModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun startAt(p: AudioTrack, sample: Int) {
+        // Seeking in MODE_STATIC moves the buffer cursor but does not reset the frame counter.
+        check(p.reloadStaticData() == AudioTrack.SUCCESS)
+        if (sample != 0) check(p.setPlaybackHeadPosition(sample) == AudioTrack.SUCCESS)
+        startSample = sample
+        position = sample
+        p.play()
+        applySpeed(p)
+    }
+
+    private fun currentSample(p: AudioTrack, length: Int) =
+        startSample + p.playbackHeadPosition.coerceIn(0, length - startSample)
+
     fun play() {
         val n = note?.samples ?: return
         if (playing) return
-        try {
-            check(audioManager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-            val p = audio()
-            if (position >= n) position = 0
-            check(p.setPlaybackHeadPosition(position) == AudioTrack.SUCCESS)
-            p.play()
-            applySpeed(p)
-            playing = true
-            ticker =
-                viewModelScope.launch {
+        ticker =
+            viewModelScope.launch {
+                try {
+                    check(audioManager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+                    playing = true
+                    val p = audio()
+                    startAt(p, if (position >= n) 0 else position)
+                    if (status == -14) status = 0
                     while (isActive && playing) {
                         delay(45)
-                        position = p.playbackHeadPosition.coerceIn(0, n)
-                        if (position >= n) {
-                            p.pause()
-                            if (repeat) {
-                                position = 0
-                                p.setPlaybackHeadPosition(0)
-                                p.play()
-                            } else {
-                                playing = false
-                                audioManager.abandonAudioFocusRequest(focus)
-                            }
+                        position = currentSample(p, n)
+                        if (position < n) continue
+                        if (!repeat) {
+                            pause()
+                            break
                         }
+                        p.pause()
+                        startAt(p, 0)
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    releaseAudio()
+                    status = -14
                 }
-        } catch (e: Exception) {
-            releaseAudio()
-            status = -14
-        }
+            }
     }
 
     fun pause() {
         ticker?.cancel()
         ticker = null
         if (playing) {
-            runCatching { track?.pause() }
+            runCatching {
+                track?.let {
+                    it.pause()
+                    position = currentSample(it, requireNotNull(note).samples)
+                }
+            }
             playing = false
             audioManager.abandonAudioFocusRequest(focus)
         }

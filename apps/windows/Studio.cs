@@ -83,7 +83,7 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
         set { if (value >= 0 && value < settings.Rates.Length) Edit(settings with { Mode = settings.Rates[value] }); }
     }
     string[]? matrices;
-    public string[] Matrices => matrices ??= new[] { this["Smallest"] }.Concat(Enumerable.Range(1, Plan.MaxVersion).Select(v => $"V{v}  ·  {Plan.CellsAt(v)} × {Plan.CellsAt(v)}")).ToArray();
+    public string[] Matrices => matrices ??= new[] { this["Smallest"] }.Concat(Enumerable.Range(1, Plan.MaxVersion).Select(v => $"V{v} · {Plan.CellsAt(v)}×{Plan.CellsAt(v)}")).ToArray();
     public string[] EccLevels { get; } = Enumerable.Range(1, 10).Select(e => $"ECC {e}").ToArray();
     public int[] Palettes => Settings.Palettes;
     public string PaletteHint
@@ -161,9 +161,17 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
     public string CodecLabel => settings.CodecName + (Preview == null ? "" : $"  ·  {Preview.Plan.Mode}");
     public string Status => saving ? this["Saving"] : Busy ? this["Wait"] : message;
     public bool Over => Preview?.Plan.Fits == false;
-    public string Hint => Over ? this["TooLong"] : Generated ? this["Verified"] : this["Empty"];
+    public string Hint
+    {
+        get
+        {
+            if (Preview?.Plan is not { Fits: false } p) return Generated ? this["Verified"] : this["Empty"];
+            string advice = p.Parts > Plan.MaxParts ? "SeriesTooLong" : settings.Series ? "SmallCode" : "TooLong";
+            return string.Format(this[advice], p.Total - p.PayloadCapacity, Plan.MaxParts);
+        }
+    }
     public double Fill => Preview?.Plan.Fill ?? 0;
-    public string FillLabel => Ready ? $"{Fill:0.#}%" : "—";
+    public string FillLabel => !Ready ? "—" : Over ? ">100%" : $"{Fill:0.#}%";
 
     public KeyValuePair<string, string>[] Statistics
     {
@@ -178,7 +186,8 @@ internal sealed partial class Studio : INotifyPropertyChanged, IDisposable
                 [this["Duration"]] = $"{p.Seconds:0.00} {this["s"]}   /   {p.Limit:0.00} {this["s"]}",
                 [this["Original"]] = $"{x.Original.Length * 2:N0} {bytes}   ·   {x.Original.Length * 2d / p.Audio:0.#}×",
                 [this["Packed"]] = $"{p.Audio:N0} + {p.Header} {bytes}",
-                [this["Size"]] = $"{p.Total:N0} / {p.Capacity:N0} {bytes}" + (p.Parts > 1 ? $" × {p.Parts}" : ""),
+                [this["Size"]] = $"{p.Total:N0} / {p.Capacity:N0} {bytes}" +
+                    (p.Parts > 1 ? $" × {Math.Min(p.Parts, Plan.MaxParts)}" : ""),
                 [this["Recommended"]] = $"{p.Cm:0.0} {this["cm"]}"
             }.ToArray();
         }

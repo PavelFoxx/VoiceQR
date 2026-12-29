@@ -12,11 +12,11 @@ android {
         applicationId = "dev.voiceqr.player"
         val parallelInstall = providers.gradleProperty("voiceqr.parallelInstall").orNull == "true"
         if (parallelInstall) applicationIdSuffix = ".parallel"
-        manifestPlaceholders["playerLabel"] = if (parallelInstall) "VoiceQR Player 1.7" else "VoiceQR Player"
+        manifestPlaceholders["playerLabel"] = if (parallelInstall) "VoiceQR Player 1.7.2" else "VoiceQR Player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.7"
+        versionCode = 10
+        versionName = "1.7.2"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON") }
